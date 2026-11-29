@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+
+uci -q get nagi.main >/dev/null || exit 0
+uci -q delete nagi.main.udp_verified
+uci -q delete nagi.main.ipv6_verified
+
+case "$(uci -q get nagi.dns.domestic)" in
+	'https://1.12.12.12/dns-query https://223.5.5.5/dns-query')
+		uci batch <<'EOF'
+delete nagi.dns.domestic
+add_list nagi.dns.domestic=https://doh.pub/dns-query
+add_list nagi.dns.domestic=https://dns.alidns.com/dns-query
+EOF
+		;;
+esac
+
+uci commit nagi
+
+if [ -d /etc/nagi/rules ]; then
+	/usr/lib/nagi/update.sh prune || true
+fi

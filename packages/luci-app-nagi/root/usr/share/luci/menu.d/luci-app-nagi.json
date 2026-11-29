@@ -1,0 +1,26 @@
+{
+	"admin/services/nagi": {
+		"title": "Nagi",
+		"order": 35,
+		"action": { "type": "firstchild" },
+		"depends": {
+			"acl": [ "luci-app-nagi" ],
+			"uci": { "nagi": true }
+		}
+	},
+	"admin/services/nagi/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": { "type": "view", "path": "nagi/overview" }
+	},
+	"admin/services/nagi/rules": {
+		"title": "Rules",
+		"order": 20,
+		"action": { "type": "view", "path": "nagi/rules" }
+	},
+	"admin/services/nagi/advanced": {
+		"title": "Advanced settings",
+		"order": 30,
+		"action": { "type": "view", "path": "nagi/advanced" }
+	}
+}

@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: MPL-2.0
+msgid ""
+msgstr ""
+"Language: zh_Hans\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Ad filtering"
+msgstr "广告过滤"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Allow IPv6 proxying"
+msgstr "允许代理 IPv6"
+
+msgid "Allow UDP proxying"
+msgstr "允许代理 UDP"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Check for updates weekly"
+msgstr "每周自动检查更新"
+
+msgid "Checking for updates…"
+msgstr "正在检查更新…"
+
+msgid "Click to test"
+msgstr "点击检测"
+
+msgid "Connection"
+msgstr "连接"
+
+msgid "Could not start rule update"
+msgstr "无法开始规则更新"
+
+msgid "Custom rules"
+msgstr "自定义规则"
+
+msgid "Add one entry at a time. Direct and proxy rules accept domains, IP addresses and CIDR ranges. The protection allowlist accepts domains."
+msgstr "每次添加一条。直连和代理规则支持域名、IP 地址和 CIDR 网段。过滤白名单填写域名。"
+
+msgid "DNS"
+msgstr "DNS"
+
+msgid "Direct exceptions"
+msgstr "直连例外"
+
+msgid "Direct fallback"
+msgstr "直连降级"
+
+msgid "Direct routing"
+msgstr "原生直连"
+
+msgid "Turned off"
+msgstr "已停用"
+
+msgid "Domestic HTTPS resolvers"
+msgstr "国内 HTTPS DNS"
+
+msgid "Domestic test"
+msgstr "国内测试"
+
+msgid "Download failed. Current rules are still in use."
+msgstr "下载失败，继续使用现有规则。"
+
+msgid "Enable Nagi"
+msgstr "启用 Nagi"
+
+msgid "Shadowsocks encryption"
+msgstr "加密方式"
+
+msgid "Enter a valid Base64 key for the selected AEAD-2022 method."
+msgstr "请输入与所选 AEAD-2022 方法匹配的 Base64 密钥。"
+
+msgid "Enter both SOCKS5 credentials or leave both empty."
+msgstr "请填写 SOCKS5 用户名和密码，或将两者留空。"
+
+msgid "Enter the Shadowsocks password."
+msgstr "请输入 Shadowsocks 密码。"
+
+msgid "Enter the server and port."
+msgstr "请输入服务器和端口。"
+
+msgid "Failed"
+msgstr "失败"
+
+msgid "Foreign HTTPS resolvers"
+msgstr "国际 HTTPS DNS"
+
+msgid "HTTPS endpoint returning status 204."
+msgstr "返回 HTTP 204 的 HTTPS 地址。"
+
+msgid "Health lease expired"
+msgstr "健康许可已过期"
+
+msgid "IP address or hostname"
+msgstr "IP 地址或域名"
+
+msgid "Install hev-socks5-tproxy to use SOCKS5."
+msgstr "使用 SOCKS5 需要安装 hev-socks5-tproxy。"
+
+msgid "Install shadowsocks-rust-sslocal to use Shadowsocks."
+msgstr "使用 Shadowsocks 需要安装 shadowsocks-rust-sslocal。"
+
+msgid "International test"
+msgstr "国际测试"
+
+msgid "Invalid rule content"
+msgstr "规则内容无效"
+
+msgid "Invalid rule manifest"
+msgstr "规则清单无效"
+
+msgid "Invalid rule source URL"
+msgstr "规则源地址无效"
+
+msgid "Native DNS"
+msgstr "原生 DNS"
+
+msgid "No recent Nagi events"
+msgstr "暂无 Nagi 运行事件"
+
+msgid "None"
+msgstr "无加密"
+
+msgid "Outbound health URL"
+msgstr "出站健康检查地址"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Previous rules restored"
+msgstr "已恢复上一版规则"
+
+msgid "Privacy protection"
+msgstr "隐私保护"
+
+msgid "Protection"
+msgstr "保护"
+
+msgid "Protection allowlist"
+msgstr "过滤白名单"
+
+msgid "Proxy"
+msgstr "代理"
+
+msgid "Proxy exceptions"
+msgstr "代理例外"
+
+msgid "Proxy health check failed"
+msgstr "代理健康检查失败"
+
+msgid "Transparent proxy is inactive. Traffic is using the direct connection."
+msgstr "透明代理暂未接管，当前使用直连。"
+
+msgid "Existing source or interface routing prevents transparent proxying."
+msgstr "已有源地址或接口路由规则，透明代理未接管。"
+
+msgid "Proxy protocol"
+msgstr "代理协议"
+
+msgid "Recent events"
+msgstr "运行日志"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Routing"
+msgstr "分流状态"
+
+msgid "Rule signature could not be verified"
+msgstr "规则签名验证失败"
+
+msgid "Rule signing key is unavailable"
+msgstr "规则验证公钥不可用"
+
+msgid "Rule version conflicts with an existing version"
+msgstr "规则版本与已保存的版本冲突"
+
+msgid "Rules"
+msgstr "规则"
+
+msgid "Rules are up to date"
+msgstr "已是最新规则"
+
+msgid "Rules updated"
+msgstr "规则已更新"
+
+msgid "Rules version"
+msgstr "规则版本"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Runtime details"
+msgstr "运行详情"
+
+msgid "Select an encryption method supported by the installed Shadowsocks core."
+msgstr "请选择已安装的 Shadowsocks 核心支持的加密方式。"
+
+msgid "Server"
+msgstr "服务器"
+
+msgid "Service status"
+msgstr "服务状态"
+
+msgid "SmartDNS health check failed"
+msgstr "DNS 健康检查失败"
+
+msgid "Split routing"
+msgstr "智能分流"
+
+msgid "Starting"
+msgstr "启动中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Success · %d ms"
+msgstr "成功 · %d ms"
+
+msgid "Testing…"
+msgstr "检测中…"
+
+msgid "The active firewall cannot be proxied safely"
+msgstr "当前防火墙规则不满足透明代理条件"
+
+msgid "Traffic"
+msgstr "流量"
+
+msgid "Transparent protocols"
+msgstr "透明代理协议"
+
+msgid "Unavailable"
+msgstr "异常"
+
+msgid "Updates"
+msgstr "更新"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Using built-in rules"
+msgstr "使用内置规则"

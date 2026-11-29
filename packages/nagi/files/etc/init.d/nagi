@@ -1,0 +1,148 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MPL-2.0
+
+START=96
+USE_PROCD=1
+EXTRA_COMMANDS="validate update"
+EXTRA_HELP="	validate    Check enabled configuration
+	update      Check and apply signed rule files"
+
+RUN=/var/run/nagi
+LIB=/usr/lib/nagi
+MARK=0x4e470000/0xffff0000
+TABLE=61982
+PRIORITY=11982
+
+runtime() {
+	umask 077
+	mkdir -p "$RUN" && chmod 700 "$RUN"
+}
+
+message() {
+	printf '%s\n' "$1" > "$RUN/status-reason"
+	logger -t nagi "$1"
+}
+
+withdraw() {
+	[ -f "$RUN/generation" ] && rm -f "$RUN/generation"
+	if [ -f "$RUN/owns-nft" ]; then
+		nft delete table inet nagi 2>/dev/null || {
+			nft list table inet nagi >/dev/null 2>&1 && return 1
+		}
+		rm -f "$RUN/owns-nft"
+	fi
+	for family in 4 6; do
+		if [ -f "$RUN/owns-route$family" ]; then
+			ip -"$family" rule del priority "$PRIORITY" fwmark "$MARK" lookup "$TABLE" 2>/dev/null
+			ip -"$family" route del local default dev lo table "$TABLE" 2>/dev/null
+			rm -f "$RUN/owns-route$family"
+		fi
+	done
+	return 0
+}
+
+setup() {
+	withdraw || { message "Cannot withdraw Nagi firewall rules"; return 1; }
+	rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" "$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/rules-path"
+	local kind family ready
+	kind="$(ucode "$LIB/service.uc" prepare 2>"$RUN/error")" || {
+		message "$(cat "$RUN/error")"
+		return 1
+	}
+	if [ "$kind" = disabled ]; then
+		printf 'disabled\n' > "$RUN/status-reason"
+		return 0
+	fi
+	# procd stops the previous instances asynchronously.
+	for ready in 1 2 3 4; do
+		ucode "$LIB/service.uc" preflight 2>"$RUN/error" && break
+		sleep 1
+	done
+	[ "$ready" != 4 ] || ucode "$LIB/service.uc" preflight 2>"$RUN/error" || {
+		message "$(cat "$RUN/error")"
+		return 1
+	}
+	nft list table inet nagi >/dev/null 2>&1 && { message 'Nagi nftables table already exists'; return 1; }
+	nft -c -f "$RUN/firewall.nft" >"$RUN/nft-error" 2>&1 || {
+		message 'Nagi firewall rules failed validation'
+		return 1
+	}
+	: > "$RUN/owns-nft"
+	nft -f "$RUN/firewall.nft" >>"$RUN/nft-error" 2>&1 || return 1
+	for family in 4 6; do
+		: > "$RUN/owns-route$family"
+		ip -"$family" route add local default dev lo table "$TABLE" &&
+			ip -"$family" rule add priority "$PRIORITY" fwmark "$MARK" lookup "$TABLE" || {
+			message 'Nagi policy-routing setup failed'
+			return 1
+		}
+	done
+	local token
+	token="$(mktemp "$RUN/.generation.XXXXXXXX")" || return 1
+	printf '%s\n' "${token##*.}" > "$token"
+	mv -f "$token" "$RUN/generation" || return 1
+	printf 'starting\n' > "$RUN/status-reason"
+
+	procd_open_instance outbound
+	if [ "$kind" = ss ]; then
+		procd_set_param command /usr/bin/sslocal -c "$RUN/core.json"
+	else
+		procd_set_param command /usr/bin/hev-socks5-tproxy "$RUN/core.yaml"
+	fi
+	procd_set_param respawn 60 5 5
+	procd_close_instance
+
+	procd_open_instance dns
+	procd_set_param command /usr/sbin/smartdns -f -p - -c "$RUN/smartdns.conf"
+	procd_set_param respawn 60 5 5
+	procd_close_instance
+
+	procd_open_instance dns_selector
+	procd_set_param command /usr/bin/ucode "$LIB/dns-select.uc" "$(cat "$RUN/rules-path")"
+	procd_set_param respawn 60 5 5
+	procd_close_instance
+
+	procd_open_instance health
+	procd_set_param command "$LIB/health.sh" "${token##*.}"
+	procd_set_param respawn 60 5 5
+	procd_close_instance
+}
+
+start_service() {
+	runtime || return 1
+	exec 9>"$RUN/lock"
+	flock -x 9 || { exec 9>&-; return 1; }
+	if ! setup; then
+		withdraw
+		exec 9>&-
+		return 1
+	fi
+	exec 9>&-
+}
+
+stop_service() {
+	runtime || return 1
+	(
+		flock -x 9 || exit 1
+		withdraw || exit 1
+		rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" "$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/rules-path"
+		printf 'stopped\n' > "$RUN/status-reason"
+	) 9>"$RUN/lock"
+}
+
+reload_service() {
+	restart
+}
+
+service_triggers() {
+	procd_add_reload_trigger nagi dhcp firewall network
+	procd_add_raw_trigger 'interface.*' 3000 /etc/init.d/nagi reload
+}
+
+validate() {
+	ucode "$LIB/service.uc" validate
+}
+
+update() {
+	"$LIB/update.sh"
+}

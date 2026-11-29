@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MPL-2.0
+'use strict';
+
+import * as fs from 'fs';
+import { dnsPort, proxyPort, socksPort, mark, mask } from './config.uc';
+
+const reserved4 = [
+	'0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+	'172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15',
+	'198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3'
+];
+const reserved6 = ['::/96', '::ffff:0:0/96', 'fc00::/7', 'fe80::/10', 'ff00::/8', '2001:db8::/32'];
+
+function set(name, kind, elements, options) {
+	return 'set ' + name + ' { type ' + kind + '; ' + (options ?? '') +
+		(length(elements) ? 'elements = { ' + join(', ', elements) + ' }; ' : '') + '}\n';
+}
+
+function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
+	const wan = map(network.wan, (name) => sprintf('%J', name));
+	let script = 'table inet nagi {\n';
+	script += set('wan', 'ifname', wan);
+	script += set('proxy_lease', 'ifname', [], 'flags timeout; timeout 30s;');
+	script += set('dns_lease', 'inet_service', [], 'flags timeout; timeout 20s;');
+	if (length(nativeSources))
+		script += set('native_source4', 'ipv4_addr', nativeSources, 'flags interval; auto-merge;');
+	for (let ver in [4, 6]) {
+		const kind = ver == 4 ? 'ipv4_addr' : 'ipv6_addr';
+		const family = (address) => length(iptoarr(address)) == (ver == 4 ? 4 : 16);
+		const cidrs = (key) => map(filter(cfg[key].ranges, (entry) => entry.family == ver), (entry) => entry.cidr);
+		const china = filter(split(fs.readfile(rulesDir + '/cn-ipv' + ver + '.txt'), '\n'), length);
+		const interval = 'flags interval; auto-merge;';
+		script += set('reserved' + ver, kind, ver == 4 ? reserved4 : reserved6, interval);
+		script += set('upstream' + ver, kind, filter(serverIPs, family));
+		script += set('native' + ver, kind, filter(nativeDns.addresses, family));
+		script += set('direct' + ver, kind, cidrs('direct'), interval);
+		script += set('proxy' + ver, kind, cidrs('proxy'), interval);
+		script += set('china' + ver, kind, china, interval);
+		for (let name in ['domain_direct', 'domain_proxy'])
+			script += set(name + ver, kind, [], 'flags timeout; timeout 120s; size 32768;');
+	}
+	// A link-local query must stay on its original interface even after DNAT.
+	const scoped = map(nativeDns.scoped, (server) =>
+		`\t\tmeta skuid ${nativeDns.uid} ip6 daddr ${server.address} oifname ${sprintf('%J', server.device)} meta l4proto { tcp, udp } th dport @dns_lease dnat ip6 to [${server.local}]:${dnsPort}\n`);
+	const sourceBypass = length(nativeSources) ? '\t\tiifname @proxy_lease ip saddr @native_source4 return\n' : '';
+	// DNS NAT is confined to dnsmasq's native global port-53 traffic and new tuples.
+	script += `chain dns_output {
+		type nat hook output priority -101; policy accept;
+		meta skuid ${nativeDns.uid} ip daddr @native4 meta l4proto { tcp, udp } th dport @dns_lease redirect to :${dnsPort}
+		meta skuid ${nativeDns.uid} ip6 daddr @native6 meta l4proto { tcp, udp } th dport @dns_lease redirect to :${dnsPort}
+${join('', scoped)}	}
+	chain shield {
+		type filter hook input priority -10; policy accept;
+		iifname != "lo" meta l4proto { tcp, udp } th dport ${dnsPort} drop
+		iifname != "lo" meta mark & ${mask} != ${mark} meta l4proto { tcp, udp } th dport { ${proxyPort}, ${socksPort} } drop
+	}
+	chain capture {
+		type filter hook prerouting priority -90; policy accept;
+${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp${cfg.udp ? ', udp' : ''} } jump eligible
+	}
+	chain eligible {
+		meta mark & ${mask} != 0 return
+		meta l4proto { tcp, udp } th dport 53 return
+		ip daddr @reserved4 return
+		ip6 daddr @reserved6 return
+		ip daddr @upstream4 return
+		ip6 daddr @upstream6 return
+	`;
+	if (!cfg.ipv6)
+		script += 'meta nfproto ipv6 return\n';
+	for (let entry in [
+		['direct', 'return'], ['proxy', 'goto divert'], ['domain_proxy', 'goto divert'],
+		['domain_direct', 'return'], ['china', 'return']
+	]) {
+		const name = entry[0], action = entry[1];
+		script += 'ip daddr @' + name + '4 ' + action + '\n';
+		script += 'ip6 daddr @' + name + '6 ' + action + '\n';
+	}
+	return script + `goto divert
+	}
+	chain divert {
+		meta l4proto { tcp, udp } tproxy to :${proxyPort} meta mark set (meta mark & 0x0000ffff) | ${mark} accept
+	}
+}\n`;
+}
+
+export { firewall };

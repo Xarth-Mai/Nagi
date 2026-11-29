@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+# Nagi curated. OS connectivity checks must reach their upstream.
+connectivitycheck.gstatic.com
+captive.apple.com
+www.msftconnecttest.com

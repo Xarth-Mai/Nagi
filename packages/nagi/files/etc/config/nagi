@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+config main 'main'
+	option enabled '0'
+	option outbound 'ss'
+	option port '8388'
+	option method 'chacha20-ietf-poly1305'
+	option udp '1'
+	option ipv6 '1'
+	option ads '1'
+	option privacy '1'
+	list lan_interfaces 'lan'
+
+config dns 'dns'
+	option probe_url 'https://www.gstatic.com/generate_204'
+	list domestic 'https://doh.pub/dns-query'
+	list domestic 'https://dns.alidns.com/dns-query'
+	list foreign 'https://1.1.1.1/dns-query'
+	list foreign 'https://8.8.8.8/dns-query'
+
+config rules 'rules'
+	option auto_update '1'

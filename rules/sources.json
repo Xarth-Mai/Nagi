@@ -1,0 +1,37 @@
+{
+  "cn-domain": {
+    "repository": "felixonmars/dnsmasq-china-list",
+    "revision": "a30697b2725cbe2691312e12878ab3fea5697513",
+    "path": "accelerated-domains.china.conf",
+    "license": "WTFPL",
+    "sha256": "614aa9da0bc26c4d956778ffc0657ac21cfde87f869d5c2430d660d5dd1dbb59"
+  },
+  "cn-ipv4": {
+    "repository": "gaoyifan/china-operator-ip",
+    "revision": "694f2ff3c1517a7e4bfe8f265752afd43f815e54",
+    "path": "china.txt",
+    "license": "MIT",
+    "sha256": "9f366bd1d5380854ed586100d5c7991e8ddeb74ba4b2f6c6afa624115639ed63"
+  },
+  "cn-ipv6": {
+    "repository": "gaoyifan/china-operator-ip",
+    "revision": "694f2ff3c1517a7e4bfe8f265752afd43f815e54",
+    "path": "china6.txt",
+    "license": "MIT",
+    "sha256": "20b555b7d22dd0fe1bca9bc3fbdb92c8cfd0985fa7b080b6b2f256fc5a653dee"
+  },
+  "cn-domain-license": {
+    "repository": "felixonmars/dnsmasq-china-list",
+    "revision": "a30697b2725cbe2691312e12878ab3fea5697513",
+    "path": "LICENSE",
+    "license": "WTFPL",
+    "sha256": "f9e00539c44942d94e3c6d20f0c90e63e810ea181b10f16a252c93e4ea5cefd7"
+  },
+  "cn-ip-license": {
+    "repository": "gaoyifan/china-operator-ip",
+    "revision": "694f2ff3c1517a7e4bfe8f265752afd43f815e54",
+    "path": "LICENSE",
+    "license": "MIT",
+    "sha256": "8f4d03a581484143945a9fac471c3b669d5aada68361fd1f25886c3ddbdd786a"
+  }
+}

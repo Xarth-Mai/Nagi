@@ -1,0 +1,13 @@
+{
+	"luci-app-nagi": {
+		"description": "Configure Nagi and read its runtime state",
+		"read": {
+			"uci": [ "nagi" ],
+			"ubus": { "nagi": [ "status", "ciphers", "logs" ] }
+		},
+		"write": {
+			"uci": [ "nagi" ],
+			"ubus": { "nagi": [ "test", "update" ] }
+		}
+	}
+}

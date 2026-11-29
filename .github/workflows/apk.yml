@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Build APK
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub prerelease after both builds pass
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [immortalwrt, openwrt]
+    steps:
+      - name: Check release branch
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo 'Select the default branch to publish a prerelease.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install SDK build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang curl file flex bison g++ gawk gcc gettext git libncurses-dev libssl-dev patch python3 rsync unzip wget xsltproc zstd
+      - name: Run source checks
+        run: |
+          python3 -m unittest discover -s tests
+          find packages -type f \( -name '*.sh' -o -path '*/init.d/nagi' -o -path '*/uci-defaults/*' \) -print0 | xargs -0 -r -n 1 sh -n
+          find packages/luci-app-nagi/htdocs -name '*.js' -print0 | xargs -0 -r -n 1 node --check
+      - name: Build target APKs
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+        run: scripts/build-apk.sh "$FLAVOR"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nagi-apk-${{ matrix.flavor }}-ramips-mt7621
+          path: dist/release/
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: nagi-apk-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nagi-apk-*
+          path: release
+          merge-multiple: true
+      - name: Verify and publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd release
+          shopt -s nullglob
+          immortalwrt=(nagi-v*-immortalwrt-*-ramips-mt7621.zip)
+          openwrt=(nagi-v*-openwrt-*-ramips-mt7621.zip)
+          if (( ${#immortalwrt[@]} != 1 || ${#openwrt[@]} != 1 )); then
+            echo 'Expected one release archive for each firmware.' >&2
+            exit 1
+          fi
+          tag=${immortalwrt[0]#nagi-}
+          tag=${tag%%-immortalwrt-*}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*$ ]]
+          archive_pattern='^nagi-v[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*-(immortalwrt|openwrt)-[0-9]+\.[0-9]+\.[0-9]+-ramips-mt7621\.zip$'
+          for archive in "${immortalwrt[0]}" "${openwrt[0]}"; do
+            [[ "$archive" == "nagi-$tag-"* && "$archive" =~ $archive_pattern ]]
+            read -r digest filename < "$archive.sha256"
+            [[ "$filename" == "$archive" && "$digest" =~ ^[a-f0-9]{64}$ ]]
+            printf '%s  %s\n' "$digest" "$archive"
+          done > SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
+
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" |
+            jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -n "$existing" && "$existing" != "$GITHUB_SHA" ]]; then
+            echo "Existing tag $tag points to a different Git object." >&2
+            exit 1
+          fi
+
+          cat >release-notes.md <<EOF_NOTES
+          Nagi preview for ramips/mt7621. The firmware version is in the ZIP filename.
+          - ImmortalWrt supports Shadowsocks and SOCKS5 using its official feeds.
+          - OpenWrt supports SOCKS5 using its official feeds.
+          - Check SHA256SUMS and follow [Quick Start](https://github.com/$GH_REPO#快速开始).
+          EOF_NOTES
+          gh release create "$tag" "${immortalwrt[0]}" "${openwrt[0]}" SHA256SUMS \
+            --target "$GITHUB_SHA" --title "Nagi $tag" --prerelease --latest=false --notes-file release-notes.md

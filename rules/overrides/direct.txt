@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+# Exact service endpoints, expressed as suffixes only where subdomains share the service.
+download.windowsupdate.com
+delivery.mp.microsoft.com
+swcdn.apple.com
+updates.cdn-apple.com
+cdn.steamchina.com

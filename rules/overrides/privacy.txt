@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: MPL-2.0
+# Nagi curated. Dedicated third-party advertising attribution endpoint.
+bat.bing.com

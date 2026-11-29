@@ -1,0 +1,15 @@
+# Local build and test artifacts
+/build/
+/dist/
+/.cache/
+/.openwrt/
+__pycache__/
+.pytest_cache/
+*.apk
+*.ipk
+
+# Local credentials and device-specific settings
+.env
+.env.*
+!.env.example
+/local/
