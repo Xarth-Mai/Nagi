@@ -20,6 +20,7 @@ function listener(cfg, server) {
 	if (cfg.mode == 'ss') {
 		const object = {
 			server, server_port: cfg.port, password: cfg.password, method: cfg.method, mode,
+			fast_open: cfg.method != 'none' && cfg.method != 'plain',
 			locals: [
 				{ local_address: '::', local_port: proxyPort, protocol: 'redir', mode, tcp_redir: 'tproxy', udp_redir: 'tproxy' },
 				{ local_address: '127.0.0.1', local_port: socksPort, protocol: 'socks', mode: 'tcp_only' }
@@ -33,6 +34,7 @@ socks5:
   port: ${cfg.port}
   address: ${sprintf('%J', server)}
   udp: 'udp'
+  tcp-fastopen: true
 `;
 		if (cfg.username)
 			config += '  username: ' + sprintf('%J', cfg.username) + '\n  password: ' + sprintf('%J', cfg.password) + '\n';

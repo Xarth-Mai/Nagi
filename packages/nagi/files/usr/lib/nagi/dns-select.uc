@@ -9,7 +9,8 @@ import { selectDnsPort, directDnsPort, foreignDnsPort, require } from './config.
 // All three sockets are private to the loopback path between SmartDNS listeners.
 const packetLimit = 8192;
 const pendingLimit = 256;
-const directWait = 900;
+const hedgeDelay = 25;
+const directPreference = 20;
 const queryTimeout = 2500;
 const pending = {};
 let nextId = 0, outstanding = 0;
@@ -141,12 +142,21 @@ function errorReply(data, q, peer) {
 function finish(id, reply) {
 	const item = pending[id];
 	item.timer.cancel();
+	item.hedge?.cancel();
 	delete pending[id];
 	outstanding--;
 	if (reply)
 		listener.send(substr(item.query, 0, 2) + substr(reply, 2), 0, item.peer);
 	else
 		errorReply(item.query, item.q, item.peer);
+}
+
+function sendForeign(item) {
+	if (item.sentForeign)
+		return;
+	item.sentForeign = true;
+	item.hedge?.cancel();
+	foreign.send(item.wire);
 }
 
 function receiveQuery() {
@@ -171,22 +181,15 @@ function receiveQuery() {
 	const id = nextId;
 	nextId = (nextId + 1) & 0xffff;
 	const wire = chr(id >> 8, id & 255) + substr(data, 2);
-	const item = { query: data, q, peer,
+	const item = { query: data, q, peer, wire,
 		waitingDirect: ('' + q.type) in mainland && direct.send(wire) == length(wire) };
-	if (foreign.send(wire) != length(wire) && !item.waitingDirect) {
-		errorReply(data, q, peer);
-		return;
-	}
 	pending[id] = item;
 	outstanding++;
-	item.timer = uloop.timer(item.waitingDirect ? directWait : queryTimeout, () => {
-		if (item.waitingDirect && !item.remote) {
-			item.waitingDirect = false;
-			item.timer.set(queryTimeout - directWait);
-		} else {
-			finish(id, item.remote);
-		}
-	});
+	item.timer = uloop.timer(queryTimeout, () => finish(id, item.remote));
+	if (item.waitingDirect)
+		item.hedge = uloop.timer(hedgeDelay, () => sendForeign(item));
+	else
+		sendForeign(item);
 }
 
 function receiveReply(fd, isDirect) {
@@ -208,11 +211,15 @@ function receiveReply(fd, isDirect) {
 			if (item.remote)
 				finish(id, item.remote);
 			else
-				// The timer may fire sooner, so preserve a bounded window for the remote reply.
-				item.timer.set(queryTimeout - directWait + item.timer.remaining());
+				sendForeign(item);
 		}
 	} else if (item.waitingDirect) {
+		const rcode = ord(data, 3) & 15;
+		if (item.remote || (rcode != 0 && rcode != 3) || (ord(data, 2) & 2))
+			return;
 		item.remote = data;
+		if (item.timer.remaining() > directPreference)
+			item.timer.set(directPreference);
 	} else {
 		finish(id, data);
 	}
