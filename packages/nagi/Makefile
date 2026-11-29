@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nagi
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=MPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -18,6 +18,15 @@ endef
 
 define Package/nagi/conffiles
 /etc/config/nagi
+endef
+
+# The firmware post-upgrade hook calls start, not restart.
+define Package/nagi/preinst
+#!/bin/sh
+if [ "$$PKG_UPGRADE" = 1 ] && [ -z "$$IPKG_INSTROOT" ] &&
+   [ "$$IPKG_NO_SCRIPT" != 1 ] && [ -x /etc/init.d/nagi ]; then
+	/etc/init.d/nagi stop
+fi
 endef
 
 define Build/Compile
