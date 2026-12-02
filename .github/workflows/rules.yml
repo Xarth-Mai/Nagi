@@ -83,22 +83,36 @@ jobs:
           assets=(release/*.txt release/manifest.json release/manifest.sig)
           next=$(jq -er '.release_version' release/manifest.json)
           title="Nagi rules $next"
-          if draft=$(gh release view rules --json isDraft --jq .isDraft); then
+          if existing=$(gh api "repos/$GH_REPO/releases/tags/rules"); then
+            draft=$(jq -r '.draft' <<< "$existing")
+            current_title=$(jq -r '.name' <<< "$existing")
+            published=$(jq -r '.assets[] | select(.state == "uploaded") | "\(.name) \(.digest // "")"' <<< "$existing" | LC_ALL=C sort)
+            expected=$(sha256sum "${assets[@]}" | awk '{sub(/^release\//, "", $2); print $2 " sha256:" $1}' | LC_ALL=C sort)
+            mapfile -t pending < <(LC_ALL=C comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$published") | cut -d' ' -f1)
+
             if [[ "$draft" == false ]]; then
-              current=$(mktemp -d)
-              gh release download rules --pattern 'manifest.*' --dir "$current"
-              if cmp -s "$current/manifest.json" release/manifest.json \
-                  && cmp -s "$current/manifest.sig" release/manifest.sig; then
-                exit 0
+              previous=${current_title#Nagi rules }
+              if [[ " ${pending[*]} " == *' manifest.json '* ]] &&
+                  jq -e 'any(.assets[]; .name == "manifest.json" and .state == "uploaded")' <<< "$existing" >/dev/null; then
+                current=$(mktemp -d)
+                gh release download rules --pattern manifest.json --dir "$current"
+                previous=$(jq -r '.release_version // empty' "$current/manifest.json")
+                if [[ "$previous" == "$next" ]] && ! cmp -s "$current/manifest.json" release/manifest.json; then
+                  echo 'Changed rules require a newer version.' >&2
+                  exit 1
+                fi
               fi
-              previous=$(jq -r '.release_version // empty' "$current/manifest.json")
-              if [[ -n "$previous" && ! "$previous" < "$next" ]]; then
+              if [[ "$next" < "$previous" ]]; then
                 echo 'Set a newer date or a-z revision in rules/version before publishing changed rules.' >&2
                 exit 1
               fi
             fi
-            gh release upload rules "${assets[@]}" --clobber
-            gh release edit rules --title "$title" --draft=false --prerelease --latest=false
+            if (( ${#pending[@]} )); then
+              gh release upload rules "${pending[@]/#/release/}" --clobber
+            fi
+            if [[ "$draft" != false || "$current_title" != "$title" ]]; then
+              gh release edit rules --title "$title" --draft=false --prerelease --latest=false
+            fi
           else
             gh release create rules "${assets[@]}" --target "$GITHUB_SHA" --latest=false --prerelease \
               --title "$title" --notes 'Signed rules for Nagi automatic updates.'

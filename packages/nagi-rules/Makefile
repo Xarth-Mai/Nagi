@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nagi-rules
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=8
+PKG_RELEASE:=9
 PKG_LICENSE:=MPL-2.0 MIT WTFPL
 
 include $(INCLUDE_DIR)/package.mk

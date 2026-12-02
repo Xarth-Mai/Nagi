@@ -12,7 +12,9 @@
 
 </div>
 
-![Nagi 概览，LuCI Footstrap 实际界面](assets/overview.png)
+<div align="center">
+  <img src="assets/overview.png" alt="Nagi 概览，LuCI Footstrap 实际界面" width="92%">
+</div>
 
 | | |
 | --- | --- |
@@ -23,7 +25,7 @@
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/Xarth-Mai/Nagi/releases) 下载对应固件的 ZIP。
+1. 从 [最新正式版](https://github.com/Xarth-Mai/Nagi/releases/latest) 下载对应固件的 ZIP。
 2. 从固件软件源安装所选协议的核心。Shadowsocks 使用 `shadowsocks-rust-sslocal`，SOCKS5 使用 `hev-socks5-tproxy`。
 3. 解压 ZIP，把文件上传到路由器上的同一目录，再校验并安装。
 
@@ -40,10 +42,12 @@
 | ImmortalWrt 25.12.2 | ramips / MT7621 | Shadowsocks、SOCKS5 |
 | OpenWrt 25.12.6 | ramips / MT7621 | SOCKS5 |
 
-当前提供 APK 预览。双 WAN 路由器已验证 SOCKS5 的双栈 TCP 和 UDP 透明转发。
+双 WAN 路由器已验证 SOCKS5 的双栈 TCP 和 UDP 透明转发
 
 ## 轻量架构
 
 dnsmasq 继续提供 DHCP 和本地解析，SmartDNS 负责上游与缓存，nftables 按规则把流量交给选定的出口。系统服务由 OpenWrt 的 procd 管理。
+
+签名规则通过固定的 [rules Release](https://github.com/Xarth-Mai/Nagi/releases/tag/rules) 更新
 
 [MPL-2.0](LICENSE)

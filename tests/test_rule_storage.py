@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import fcntl
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -47,3 +48,63 @@ class RuleStorageTest(unittest.TestCase):
             subprocess.run(['sh', '-s', '--', 'prune'], input=script, text=True, check=True)
             self.assertFalse(live.exists())
             self.assertTrue(current.is_dir())
+
+    def test_update_failure_preserves_current_rules_and_reports_outcome(self):
+        script = (Path(__file__).resolve().parents[1] / 'packages/nagi/files/usr/lib/nagi/update.sh').read_text()
+        script = script.replace('root=/etc/nagi/rules', 'root="$FIXTURE/rules"', 1)
+        script = script.replace('run=/var/run/nagi', 'run="$FIXTURE/run"', 1)
+        script = script.replace('/etc/init.d/nagi restart', 'restart_nagi')
+        fixtures = r'''
+ucode() {
+    case "$2" in
+        source) printf 'https://fixture.invalid/rules %s/key\n' "$FIXTURE" ;;
+        verify) printf 'bbbbbbbbbbbbbbbb\n' ;;
+    esac
+}
+curl() {
+    while [ "$1" != --output ]; do shift; done
+    printf 'candidate\n' >"$2"
+}
+usign() { :; }
+uci() { printf '1\n'; }
+logger() { :; }
+sync() { [ "$FAIL_AT" != sync ]; }
+jsonfilter() { printf 'bbbbbbbbbbbbbbbb\n'; }
+mv() {
+    if [ "$FAIL_AT" = commit ] && [ "$1" = -Tf ]; then return 1; fi
+    command mv "$@"
+}
+restart_nagi() {
+    if [ -n "${NAGI_RULES_TRIAL:-}" ]; then
+        printf 'trial\n' >>"$FIXTURE/restarts"
+        [ "$FAIL_AT" = commit ] || return 1
+        printf 'healthy healthy none\n' >"$FIXTURE/run/state"
+        return 0
+    fi
+    printf 'restore\n' >>"$FIXTURE/restarts"
+    [ "$FAIL_AT" != restore ]
+}
+'''
+        for failure, outcome, restarts in [
+            ('sync', 'update_failed', []),
+            ('trial', 'rolled_back', ['trial', 'restore']),
+            ('commit', 'rolled_back', ['trial', 'restore']),
+            ('restore', 'rollback_failed', ['trial', 'restore']),
+        ]:
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                rules, run = work / 'rules', work / 'run'
+                previous = rules / 'aaaaaaaaaaaaaaaa'
+                previous.mkdir(parents=True)
+                (previous / 'manifest.json').write_text('previous\n')
+                (rules / 'current').symlink_to(previous.name)
+                run.mkdir()
+                (run / 'generation').touch()
+                (work / 'key').write_text('fixture\n')
+                (work / 'restarts').touch()
+                process = subprocess.run(['sh', '-s'], input=fixtures + script, text=True,
+                                         env={**os.environ, 'FIXTURE': directory, 'FAIL_AT': failure})
+                self.assertNotEqual(process.returncode, 0)
+                self.assertEqual((rules / 'current').resolve(), previous)
+                self.assertEqual((run / 'update-status').read_text().strip(), outcome)
+                self.assertEqual((work / 'restarts').read_text().splitlines(), restarts)

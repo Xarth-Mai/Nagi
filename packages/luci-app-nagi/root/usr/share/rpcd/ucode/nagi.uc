@@ -38,6 +38,8 @@ return {
 				const saved = readJson('/etc/nagi/rules/current/manifest.json');
 				const installed = saved.version ? saved : readJson('/usr/share/nagi/rules/manifest.json');
 				const live = fs.access(run + 'generation') ? meta : {};
+				const updatePath = run + 'update-status';
+				const updateMtime = fs.stat(updatePath)?.mtime ?? 0;
 				return {
 					enabled: uci.get('nagi', 'main', 'enabled') == '1',
 					dns: dns ? 'smartdns' : 'native',
@@ -51,7 +53,8 @@ return {
 					ipv6: proxy && meta.ipv6 == true,
 					ss: !!fs.access('/usr/bin/sslocal', 'x'),
 					socks5: !!fs.access('/usr/bin/hev-socks5-tproxy', 'x'),
-					update: trim(fs.readfile(run + 'update-status') ?? '')
+					update: trim(fs.readfile(updatePath) ?? ''),
+					update_mtime: updateMtime
 				};
 			}
 		},

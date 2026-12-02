@@ -38,7 +38,9 @@ return baseclass.extend({
 			manifest_invalid: _('Invalid rule manifest'),
 			content_invalid: _('Invalid rule content'),
 			version_collision: _('Rule version conflicts with an existing version'),
-			rolled_back: _('Previous rules restored')
+			update_failed: _('Could not apply the rule update'),
+			rolled_back: _('Previous rules restored'),
+			rollback_failed: _('Could not restart Nagi with the previous rules')
 		})[value] || '—';
 	}
 });

@@ -136,6 +136,12 @@ msgstr "密码"
 msgid "Port"
 msgstr "端口"
 
+msgid "Could not restart Nagi with the previous rules"
+msgstr "无法使用旧规则重启 Nagi"
+
+msgid "Could not apply the rule update"
+msgstr "无法应用规则更新"
+
 msgid "Previous rules restored"
 msgstr "已恢复上一版规则"
 

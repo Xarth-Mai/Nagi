@@ -6,7 +6,7 @@ umask 077
 root=/etc/nagi/rules
 run=/var/run/nagi
 lib=/usr/lib/nagi
-stage= incoming=
+stage= incoming= pending= trial=
 mkdir -p "$run"
 chmod 700 "$run"
 exec 8>"$run/update.lock"
@@ -40,6 +40,8 @@ prune_rules
 
 report() {
 	printf '%s\n' "$1" >"$run/update-status"
+	pending=
+	[ "$1" != checking ] || pending=1
 	logger -t nagi "Rule update: $1"
 }
 fail() {
@@ -47,8 +49,19 @@ fail() {
 	exit 1
 }
 cleanup() {
-	[ -z "$stage" ] || rm -rf "$stage"
-	[ -z "$incoming" ] || rm -rf "$incoming"
+	local result=$?
+	[ -z "$stage" ] || rm -rf "$stage" || true
+	[ -z "$incoming" ] || rm -rf "$incoming" || true
+	if [ "$result" != 0 ] && [ "$pending" ]; then
+		if [ -z "$trial" ]; then
+			report update_failed
+		elif /etc/init.d/nagi restart; then
+			prune_rules
+			report rolled_back
+		else
+			report rollback_failed
+		fi
+	fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -110,30 +123,29 @@ fi
 sync
 if [ -f "$run/generation" ] && [ "$(uci -q get nagi.main.enabled || true)" = 1 ]; then
 	# Keep the persistent pointer on the last good version during the runtime trial.
-	NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart
+	trial=1
 	success=0
-	for seconds in 1 2 3 4 5 6 7 8; do
-		case "$(cat "$run/state" 2>/dev/null || true)" in
-			'healthy '*)
-				if [ "$(jsonfilter -i "$run/meta.json" -e '@.rules')" = "$version" ]; then
-					success=1
-					break
-				fi
-				;;
-		esac
-		[ "$(cat "$run/status-reason" 2>/dev/null || true)" = starting ] || break
-		sleep 4
-	done
-	if [ "$success" = 0 ]; then
-		/etc/init.d/nagi restart
-		prune_rules
-		fail rolled_back
+	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart; then
+		for seconds in 1 2 3 4 5 6 7 8; do
+			case "$(cat "$run/state" 2>/dev/null || true)" in
+				'healthy '*)
+					if [ "$(jsonfilter -i "$run/meta.json" -e '@.rules')" = "$version" ]; then
+						success=1
+						break
+					fi
+					;;
+			esac
+			[ "$(cat "$run/status-reason" 2>/dev/null || true)" = starting ] || break
+			sleep 4
+		done
 	fi
+	[ "$success" = 1 ] || exit 1
 fi
 tmp_link="$root/.next"
 rm -f "$tmp_link"
 ln -s "$version" "$tmp_link"
 mv -Tf "$tmp_link" "$root/current"
+trial=
 sync
 prune_rules
 report updated

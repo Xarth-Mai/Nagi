@@ -38,14 +38,27 @@ return view.extend({
 				dom.content(outcome, response.queued ? _('Checking for updates…') : _('Could not start rule update'));
 			})
 		}, _('Check for updates'));
+		let previous = initial;
+		let showSuccess = false;
 		function show(state) {
+			if (previous.update !== undefined &&
+				(state.update !== previous.update || state.update_mtime !== previous.update_mtime))
+				showSuccess = true;
+			previous = state;
 			dom.content(version, state.rules || '—');
-			dom.content(outcome, state.update ? nagi.updateMessage(state.update) :
-				state.rule_source === 'configured' ? '' : _('Using built-in rules'));
+			const success = state.update === 'current' || state.update === 'updated';
+			const message = state.update && (!success || showSuccess) ? nagi.updateMessage(state.update) :
+				state.rule_source === 'configured' ? '' : _('Using built-in rules');
+			if (outcome.textContent !== message)
+				dom.content(outcome, message);
 			check.disabled = !L.hasViewPermission() || state.update === 'checking';
 		}
 		show(initial);
-		poll.add(() => L.resolveDefault(nagi.status(), {}).then(show), 3);
+		poll.add(async () => {
+			const state = await L.resolveDefault(nagi.status(), null);
+			if (state)
+				show(state);
+		}, 3);
 		return map.render().then((content) => E('div', {}, [
 			E('div', { 'class': 'cbi-section' }, [
 				E('h2', {}, _('Rules')),
