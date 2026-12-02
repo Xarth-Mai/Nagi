@@ -143,6 +143,14 @@ custom_rule() (
 )
 custom_rule
 
+uci add_list nagi.rules.bypass_device=invalid-device-address
+if /etc/init.d/nagi validate; then exit 1; fi
+/etc/init.d/nagi start || true
+grep -Fx 'Invalid LAN device MAC or IP address' /var/run/nagi/status-reason
+if nft list table inet nagi >/dev/null 2>&1; then exit 1; fi
+uci revert nagi.rules.bypass_device
+echo 'Invalid device bypass address: native network preserved'
+
 limited() {
 	"$@" &
 	local child=$! timer rc=0

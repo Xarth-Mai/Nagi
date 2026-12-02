@@ -22,6 +22,16 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	script += set('wan', 'ifname', wan);
 	script += set('proxy_lease', 'ifname', [], 'flags timeout; timeout 30s;');
 	script += set('dns_lease', 'inet_service', [], 'flags timeout; timeout 20s;');
+	let bypass = '';
+	for (let entry in [['ether', 'ether_addr'], ['ip', 'ipv4_addr'], ['ip6', 'ipv6_addr']]) {
+		const family = entry[0], kind = entry[1];
+		const addresses = keys(cfg.bypass[family]);
+		if (!length(addresses))
+			continue;
+		const name = 'bypass_' + family;
+		script += set(name, kind, addresses);
+		bypass += `\t\tiifname @proxy_lease ${family} saddr @${name} return\n`;
+	}
 	if (length(nativeSources))
 		script += set('native_source4', 'ipv4_addr', nativeSources, 'flags interval; auto-merge;');
 	for (let ver in [4, 6]) {
@@ -56,7 +66,7 @@ ${join('', scoped)}	}
 	}
 	chain capture {
 		type filter hook prerouting priority -90; policy accept;
-${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp${cfg.udp ? ', udp' : ''} } jump eligible
+${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp${cfg.udp ? ', udp' : ''} } jump eligible
 	}
 	chain eligible {
 		meta mark & ${mask} != 0 return

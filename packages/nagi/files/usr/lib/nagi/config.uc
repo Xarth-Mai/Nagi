@@ -211,6 +211,18 @@ function settings(uci) {
 	const probeUrl = endpoint(dns.probe_url || 'https://www.gstatic.com/generate_204');
 	require(length(domestic) >= 1 && length(domestic) <= 3 && length(foreign) >= 1 && length(foreign) <= 3,
 		'Configure one to three HTTPS resolvers per group');
+	const bypass = { ether: {}, ip: {}, ip6: {} };
+	for (let value in items(rules.bypass_device)) {
+		const address = ip(value);
+		if (address) {
+			const family = length(iptoarr(address)) == 4 ? 'ip' : 'ip6';
+			bypass[family][address] = true;
+		} else {
+			require(type(value) == 'string' && match(value, /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/),
+				'Invalid LAN device MAC or IP address');
+			bypass.ether[lc(value)] = true;
+		}
+	}
 	const direct = policy(rules.direct, true), proxy = policy(rules.proxy, true), allow = policy(rules.allow, false);
 	for (let a in direct.ranges)
 		for (let b in proxy.ranges)
@@ -223,7 +235,7 @@ function settings(uci) {
 	for (let name in lan)
 		require(match(name, /^[a-zA-Z0-9_]+$/), 'Invalid LAN network name');
 	return {
-		mode, server, port: +port, password, username, method, lan, domestic, foreign, probeUrl, direct, proxy, allow,
+		mode, server, port: +port, password, username, method, lan, domestic, foreign, probeUrl, direct, proxy, allow, bypass,
 		udp: option(main, 'udp', '1'), ipv6: option(main, 'ipv6', '1'),
 		ads: option(main, 'ads', '1'), privacy: option(main, 'privacy', '1')
 	};

@@ -3,7 +3,10 @@
 		"description": "Configure Nagi and read its runtime state",
 		"read": {
 			"uci": [ "nagi" ],
-			"ubus": { "nagi": [ "status", "ciphers", "logs" ] }
+			"ubus": {
+				"nagi": [ "status", "ciphers", "logs", "rule_counts" ],
+				"luci-rpc": [ "getHostHints" ]
+			}
 		},
 		"write": {
 			"uci": [ "nagi" ],

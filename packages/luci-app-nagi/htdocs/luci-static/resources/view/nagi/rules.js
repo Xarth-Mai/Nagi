@@ -10,22 +10,40 @@
 
 return view.extend({
 	load() {
-		return Promise.all([uci.load('nagi'), L.resolveDefault(nagi.status(), {})]);
+		return Promise.all([
+			uci.load('nagi'), L.resolveDefault(nagi.status(), {}),
+			L.resolveDefault(nagi.ruleCounts(), {}), L.resolveDefault(nagi.hostHints(), {})
+		]);
 	},
 
-	render([, initial]) {
+	render([, initial, counts, hosts]) {
 		const map = new form.Map('nagi');
 		const settings = map.section(form.NamedSection, 'rules', 'rules', _('Updates'));
 		const automatic = settings.option(form.Flag, 'auto_update', _('Check for updates weekly'));
 		automatic.default = '1';
 		automatic.rmempty = false;
 
+		const devices = map.section(form.NamedSection, 'rules', 'rules', _('LAN devices'));
+		devices.description = _('Listed devices connect directly and still use Nagi for DNS requests sent to the router.');
+		const bypass = devices.option(form.DynamicList, 'bypass_device', _('Devices that connect directly'),
+			_('Select a known device or enter its MAC, IPv4 or IPv6 address.'));
+		bypass.datatype = 'or(macaddr,ipaddr("nomask"))';
+		bypass.placeholder = _('Choose or enter an address');
+		for (const [mac, hint] of Object.entries(hosts)) {
+			const ipv4 = L.toArray(hint.ipaddrs || hint.ipv4);
+			const ipv6 = L.toArray(hint.ip6addrs || hint.ipv6);
+			bypass.value(mac.toLowerCase(), E('span', {}, [mac, hint.name, ipv4[0], ipv6[0]].filter(Boolean).join(' · ')));
+			for (const address of [...ipv4, ...ipv6])
+				if (!bypass.keylist.includes(address))
+					bypass.value(address, E('span', {}, [address, hint.name, mac].filter(Boolean).join(' · ')));
+		}
+
 		const custom = map.section(form.NamedSection, 'rules', 'rules', _('Custom rules'));
-		custom.description = _('Add one entry at a time. Direct and proxy rules accept domains, IP addresses and CIDR ranges. The protection allowlist accepts domains.');
+		custom.description = _('Direct and proxy targets accept domains, IP addresses and CIDR ranges. Domains excluded from filtering bypass ad and privacy filters.');
 		for (const [name, title, example] of [
-			['direct', _('Direct exceptions'), 'example.com'],
-			['proxy', _('Proxy exceptions'), '203.0.113.0/24'],
-			['allow', _('Protection allowlist'), 'ads.example.com']
+			['direct', _('Connect directly to'), 'example.com'],
+			['proxy', _('Use proxy for'), '203.0.113.0/24'],
+			['allow', _('Domains excluded from filtering'), 'ads.example.com']
 		])
 			custom.option(form.DynamicList, name, title).placeholder = example;
 
@@ -59,11 +77,23 @@ return view.extend({
 			if (state)
 				show(state);
 		}, 3);
+		const categories = [
+			['cn-domain', _('Mainland China domains')], ['cn-ipv4', _('Mainland China IPv4 ranges')],
+			['cn-ipv6', _('Mainland China IPv6 ranges')], ['direct', _('Direct targets')], ['proxy', _('Proxy targets')],
+			['ads', _('Ad filtering')], ['privacy', _('Privacy protection')], ['allow', _('Domains excluded from filtering')]
+		];
 		return map.render().then((content) => E('div', {}, [
+			E('link', { rel: 'stylesheet', href: L.resource('nagi.css') }),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h2', {}, _('Rules')),
 				E('p', {}, [_('Rules version'), ' ', version]),
 				E('p', {}, [check, ' ', outcome])
+			]),
+			E('section', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Built-in rule counts')),
+				E('dl', { 'class': 'nagi-rule-counts' }, categories.map(([key, title]) => E('div', {}, [
+					E('dt', {}, title), E('dd', {}, Number.isFinite(counts[key]) ? counts[key].toLocaleString() : '—')
+				])))
 			]),
 			content
 		]));

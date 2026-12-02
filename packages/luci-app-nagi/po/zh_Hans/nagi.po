@@ -37,14 +37,14 @@ msgstr "无法开始规则更新"
 msgid "Custom rules"
 msgstr "自定义规则"
 
-msgid "Add one entry at a time. Direct and proxy rules accept domains, IP addresses and CIDR ranges. The protection allowlist accepts domains."
-msgstr "每次添加一条。直连和代理规则支持域名、IP 地址和 CIDR 网段。过滤白名单填写域名。"
+msgid "Direct and proxy targets accept domains, IP addresses and CIDR ranges. Domains excluded from filtering bypass ad and privacy filters."
+msgstr "直连和代理可填写域名、IP 地址或 CIDR 网段。不拦截的域名会跳过广告与追踪过滤"
 
 msgid "DNS"
 msgstr "DNS"
 
-msgid "Direct exceptions"
-msgstr "直连例外"
+msgid "Connect directly to"
+msgstr "指定直连"
 
 msgid "Direct fallback"
 msgstr "直连降级"
@@ -151,14 +151,47 @@ msgstr "隐私保护"
 msgid "Protection"
 msgstr "保护"
 
-msgid "Protection allowlist"
-msgstr "过滤白名单"
+msgid "Domains excluded from filtering"
+msgstr "不拦截的域名"
 
 msgid "Proxy"
 msgstr "代理"
 
-msgid "Proxy exceptions"
-msgstr "代理例外"
+msgid "Use proxy for"
+msgstr "指定走代理"
+
+msgid "LAN devices"
+msgstr "局域网设备"
+
+msgid "Devices that connect directly"
+msgstr "指定直连的设备"
+
+msgid "Listed devices connect directly and still use Nagi for DNS requests sent to the router."
+msgstr "这些设备的流量直接联网，通过路由器发起的 DNS 查询仍由 Nagi 处理"
+
+msgid "Select a known device or enter its MAC, IPv4 or IPv6 address."
+msgstr "从下拉列表选择设备，或手动输入 MAC、IPv4 或 IPv6 地址"
+
+msgid "Choose or enter an address"
+msgstr "选择或输入设备地址"
+
+msgid "Built-in rule counts"
+msgstr "内置规则条数"
+
+msgid "Mainland China domains"
+msgstr "大陆域名"
+
+msgid "Mainland China IPv4 ranges"
+msgstr "大陆 IPv4 网段"
+
+msgid "Mainland China IPv6 ranges"
+msgstr "大陆 IPv6 网段"
+
+msgid "Direct targets"
+msgstr "直连规则"
+
+msgid "Proxy targets"
+msgstr "代理规则"
 
 msgid "Proxy health check failed"
 msgstr "代理健康检查失败"

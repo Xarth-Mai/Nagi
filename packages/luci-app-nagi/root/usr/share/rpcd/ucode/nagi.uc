@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { cipherMethods, ruleSource } from '/usr/lib/nagi/config.uc';
+import { baseRules, cipherMethods, ruleSource } from '/usr/lib/nagi/config.uc';
 
 const run = '/var/run/nagi/';
 
@@ -61,6 +61,21 @@ return {
 		ciphers: {
 			call: function() {
 				return { methods: cipherMethods() };
+			}
+		},
+		rule_counts: {
+			call: function() {
+				const names = ['cn-domain', 'cn-ipv4', 'cn-ipv6', 'direct', 'proxy', 'ads', 'privacy', 'allow'];
+				const files = filter(map(names, (name) => baseRules + '/' + name + '.txt'), (path) => fs.access(path, 'r'));
+			const counts = {};
+			if (!length(files))
+				return counts;
+			for (let line in split(output('wc -l ' + join(' ', files)), '\n')) {
+					const count = match(line, /^\s*(\d+)\s+\S+\/([a-z0-9-]+)\.txt$/);
+					if (count)
+						counts[count[2]] = +count[1];
+				}
+				return counts;
 			}
 		},
 		test: {
