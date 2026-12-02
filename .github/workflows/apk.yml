@@ -68,6 +68,10 @@ jobs:
       group: nagi-apk-release
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nagi-apk-*
@@ -111,5 +115,10 @@ jobs:
           - OpenWrt supports SOCKS5 using its official feeds.
           - Check SHA256SUMS and follow [Quick Start](https://github.com/$GH_REPO#快速开始).
           EOF_NOTES
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*-r[0-9]*' --exclude "$tag" "$GITHUB_SHA" 2>/dev/null || true)
+          changes=$(git log --no-merges --format="- %s ([%h](https://github.com/$GH_REPO/commit/%H))" "${previous:+$previous..}$GITHUB_SHA")
+          if [[ -n "$changes" ]]; then
+            printf '\n## Changes\n\n%s\n' "$changes" >> release-notes.md
+          fi
           gh release create "$tag" "${immortalwrt[0]}" "${openwrt[0]}" SHA256SUMS \
             --target "$GITHUB_SHA" --title "Nagi $tag" --latest --notes-file release-notes.md

@@ -12,9 +12,7 @@
 
 </div>
 
-<div align="center">
-  <img src="assets/overview.png" alt="Nagi 概览，LuCI Footstrap 实际界面" width="92%">
-</div>
+![Nagi 概览，LuCI Footstrap 实际界面](assets/overview.png)
 
 | | |
 | --- | --- |
