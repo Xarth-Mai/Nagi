@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nagi
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=10
+PKG_RELEASE:=11
 PKG_LICENSE:=MPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
