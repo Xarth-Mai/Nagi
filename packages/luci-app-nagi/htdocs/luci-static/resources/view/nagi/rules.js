@@ -26,15 +26,19 @@ return view.extend({
 		const devices = map.section(form.NamedSection, 'rules', 'rules', _('LAN devices'));
 		devices.description = _('Listed devices connect directly and still use Nagi for DNS requests sent to the router.');
 		const bypass = devices.option(form.DynamicList, 'bypass_device', _('Devices that connect directly'),
-			_('Select a known device or enter its MAC, IPv4 or IPv6 address.'));
+			_('Select a device to add its MAC, or enter a MAC, IPv4 or IPv6 address.'));
 		bypass.datatype = 'or(macaddr,ipaddr("nomask"))';
 		bypass.placeholder = _('Choose or enter an address');
-		for (const [mac, hint] of Object.entries(hosts)) {
-			const ipv4 = L.toArray(hint.ipaddrs || hint.ipv4);
-			bypass.value(mac.toLowerCase(), E('span', {}, [mac, hint.name, ipv4[0]].filter(Boolean).join(' · ')));
-			for (const address of ipv4)
-				if (!bypass.keylist.includes(address))
-					bypass.value(address, E('span', {}, [address, hint.name, mac].filter(Boolean).join(' · ')));
+		const candidates = Object.entries(hosts).map(([mac, hint]) =>
+			[mac, hint.name, [...new Set(L.toArray(hint.ipaddrs || hint.ipv4))]]);
+		const addressOwners = new Map();
+		for (const [mac, , addresses] of candidates)
+			for (const address of addresses)
+				addressOwners.set(address, addressOwners.has(address) ? null : mac);
+		for (const [mac, name, addresses] of candidates) {
+			const value = mac.toLowerCase();
+			const details = [name, ...addresses.filter(address => addressOwners.get(address) === mac)].filter(Boolean);
+			bypass.value(value, E('span', {}, details.length ? `${value} (${details.join(' · ')})` : value));
 		}
 
 		const custom = map.section(form.NamedSection, 'rules', 'rules', _('Custom rules'));

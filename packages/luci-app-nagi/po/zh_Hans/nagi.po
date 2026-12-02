@@ -169,8 +169,8 @@ msgstr "指定直连的设备"
 msgid "Listed devices connect directly and still use Nagi for DNS requests sent to the router."
 msgstr "这些设备的流量直接联网，通过路由器发起的 DNS 查询仍由 Nagi 处理"
 
-msgid "Select a known device or enter its MAC, IPv4 or IPv6 address."
-msgstr "从下拉列表选择设备，或手动输入 MAC、IPv4 或 IPv6 地址"
+msgid "Select a device to add its MAC, or enter a MAC, IPv4 or IPv6 address."
+msgstr "从下拉列表选择设备会添加其 MAC，也可以手动输入 MAC、IPv4 或 IPv6 地址"
 
 msgid "Choose or enter an address"
 msgstr "选择或输入设备地址"
