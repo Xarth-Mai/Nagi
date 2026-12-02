@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { baseRules, cipherMethods, ruleSource } from '/usr/lib/nagi/config.uc';
+import { cipherMethods, ruleSource } from '/usr/lib/nagi/config.uc';
 
 const run = '/var/run/nagi/';
 
@@ -47,6 +47,7 @@ return {
 					proxy: proxy ? 'active' : (parts[1] == 'healthy' ? 'expired' : parts[1] || 'inactive'),
 					reason: parts[2] && parts[2] != 'none' ? parts[2] : proxy ? 'healthy' : reason,
 					rules: live.rules_release ?? live.rules ?? installed.release_version ?? installed.version,
+					rule_counts: live.rule_counts ?? {},
 					rule_source: source.url && fs.access(source.key) ? 'configured' : 'builtin',
 					outbound: meta.outbound ?? '',
 					udp: proxy && meta.udp == true,
@@ -65,17 +66,7 @@ return {
 		},
 		rule_counts: {
 			call: function() {
-				const names = ['cn-domain', 'cn-ipv4', 'cn-ipv6', 'direct', 'proxy', 'ads', 'privacy', 'allow'];
-				const files = filter(map(names, (name) => baseRules + '/' + name + '.txt'), (path) => fs.access(path, 'r'));
-			const counts = {};
-			if (!length(files))
-				return counts;
-			for (let line in split(output('wc -l ' + join(' ', files)), '\n')) {
-					const count = match(line, /^\s*(\d+)\s+\S+\/([a-z0-9-]+)\.txt$/);
-					if (count)
-						counts[count[2]] = +count[1];
-				}
-				return counts;
+				return fs.access(run + 'generation') ? readJson(run + 'meta.json').rule_counts ?? {} : {};
 			}
 		},
 		test: {

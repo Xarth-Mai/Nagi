@@ -57,14 +57,12 @@ return view.extend({
 			})
 		}, _('Refresh'));
 		return map.render().then((content) => E('div', { 'class': 'nagi-advanced' }, [
-			E('link', { rel: 'stylesheet', href: L.resource('nagi.css') }),
+			nagi.stylesheet(),
 			content, E('section', { 'class': 'cbi-section nagi-runtime' }, [
 				E('h3', {}, _('Runtime details')),
-				E('div', { 'class': 'nagi-runtime-body' }, [
-					details,
-					E('div', { 'class': 'nagi-runtime-log-header' }, [E('h4', {}, _('Recent events')), refresh]),
-					E('div', { 'aria-live': 'polite' }, [recent, empty])
-				])
+				details,
+				E('div', { 'class': 'nagi-runtime-log-header' }, [E('h4', {}, _('Recent events')), refresh]),
+				E('div', { 'aria-live': 'polite' }, [recent, empty])
 			])
 		]));
 	}

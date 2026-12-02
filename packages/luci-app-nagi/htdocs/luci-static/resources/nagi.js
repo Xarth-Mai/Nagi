@@ -4,6 +4,11 @@
 'require rpc';
 
 return baseclass.extend({
+	stylesheet() {
+		// Keep this revision in sync with CSS changes because LuCI only versions module requests.
+		return E('link', { rel: 'stylesheet', href: L.resource('nagi.css') + '?v=2' });
+	},
+
 	status: rpc.declare({ object: 'nagi', method: 'status', expect: { '': {} } }),
 	ruleCounts: rpc.declare({ object: 'nagi', method: 'rule_counts', expect: { '': {} } }),
 	hostHints: rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } }),

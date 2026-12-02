@@ -175,8 +175,8 @@ msgstr "从下拉列表选择设备，或手动输入 MAC、IPv4 或 IPv6 地址
 msgid "Choose or enter an address"
 msgstr "选择或输入设备地址"
 
-msgid "Built-in rule counts"
-msgstr "内置规则条数"
+msgid "Loaded rule counts"
+msgstr "已加载规则条数"
 
 msgid "Mainland China domains"
 msgstr "大陆域名"

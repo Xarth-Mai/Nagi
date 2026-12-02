@@ -12,11 +12,11 @@ return view.extend({
 	load() {
 		return Promise.all([
 			uci.load('nagi'), L.resolveDefault(nagi.status(), {}),
-			L.resolveDefault(nagi.ruleCounts(), {}), L.resolveDefault(nagi.hostHints(), {})
+			L.resolveDefault(nagi.hostHints(), {})
 		]);
 	},
 
-	render([, initial, counts, hosts]) {
+	render([, initial, hosts]) {
 		const map = new form.Map('nagi');
 		const settings = map.section(form.NamedSection, 'rules', 'rules', _('Updates'));
 		const automatic = settings.option(form.Flag, 'auto_update', _('Check for updates weekly'));
@@ -31,9 +31,8 @@ return view.extend({
 		bypass.placeholder = _('Choose or enter an address');
 		for (const [mac, hint] of Object.entries(hosts)) {
 			const ipv4 = L.toArray(hint.ipaddrs || hint.ipv4);
-			const ipv6 = L.toArray(hint.ip6addrs || hint.ipv6);
-			bypass.value(mac.toLowerCase(), E('span', {}, [mac, hint.name, ipv4[0], ipv6[0]].filter(Boolean).join(' · ')));
-			for (const address of [...ipv4, ...ipv6])
+			bypass.value(mac.toLowerCase(), E('span', {}, [mac, hint.name, ipv4[0]].filter(Boolean).join(' · ')));
+			for (const address of ipv4)
 				if (!bypass.keylist.includes(address))
 					bypass.value(address, E('span', {}, [address, hint.name, mac].filter(Boolean).join(' · ')));
 		}
@@ -56,6 +55,11 @@ return view.extend({
 				dom.content(outcome, response.queued ? _('Checking for updates…') : _('Could not start rule update'));
 			})
 		}, _('Check for updates'));
+		const counters = [
+			['cn-domain', _('Mainland China domains')], ['cn-ipv4', _('Mainland China IPv4 ranges')],
+			['cn-ipv6', _('Mainland China IPv6 ranges')], ['direct', _('Direct targets')], ['proxy', _('Proxy targets')],
+			['ads', _('Ad filtering')], ['privacy', _('Privacy protection')], ['allow', _('Domains excluded from filtering')]
+		].map(([key, title]) => [key, E('dt', {}, title), E('dd')]);
 		let previous = initial;
 		let showSuccess = false;
 		function show(state) {
@@ -64,6 +68,12 @@ return view.extend({
 				showSuccess = true;
 			previous = state;
 			dom.content(version, state.rules || '—');
+			for (const [key, , node] of counters) {
+				const count = state.rule_counts?.[key];
+				const text = Number.isFinite(count) ? count.toLocaleString() : '—';
+				if (node.textContent !== text)
+					dom.content(node, text);
+			}
 			const success = state.update === 'current' || state.update === 'updated';
 			const message = state.update && (!success || showSuccess) ? nagi.updateMessage(state.update) :
 				state.rule_source === 'configured' ? '' : _('Using built-in rules');
@@ -77,23 +87,15 @@ return view.extend({
 			if (state)
 				show(state);
 		}, 3);
-		const categories = [
-			['cn-domain', _('Mainland China domains')], ['cn-ipv4', _('Mainland China IPv4 ranges')],
-			['cn-ipv6', _('Mainland China IPv6 ranges')], ['direct', _('Direct targets')], ['proxy', _('Proxy targets')],
-			['ads', _('Ad filtering')], ['privacy', _('Privacy protection')], ['allow', _('Domains excluded from filtering')]
-		];
-		return map.render().then((content) => E('div', {}, [
-			E('link', { rel: 'stylesheet', href: L.resource('nagi.css') }),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h2', {}, _('Rules')),
-				E('p', {}, [_('Rules version'), ' ', version]),
-				E('p', {}, [check, ' ', outcome])
+		return map.render().then((content) => E('div', { 'class': 'nagi-rules' }, [
+			nagi.stylesheet(),
+			E('section', { 'class': 'cbi-section nagi-rule-status' }, [
+				E('div', {}, [E('h2', {}, _('Rules')), E('p', {}, [_('Rules version'), ' ', version])]),
+				E('div', { 'class': 'nagi-rule-actions' }, [check, outcome])
 			]),
 			E('section', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Built-in rule counts')),
-				E('dl', { 'class': 'nagi-rule-counts' }, categories.map(([key, title]) => E('div', {}, [
-					E('dt', {}, title), E('dd', {}, Number.isFinite(counts[key]) ? counts[key].toLocaleString() : '—')
-				])))
+				E('h3', {}, _('Loaded rule counts')),
+				E('dl', { 'class': 'nagi-rule-counts' }, counters.map(([, label, value]) => E('div', {}, [label, value])))
 			]),
 			content
 		]));

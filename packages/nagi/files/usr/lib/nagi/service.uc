@@ -15,6 +15,34 @@ function lines(path) {
 	return filter(split(fs.readfile(path) ?? '', '\n'), length);
 }
 
+function ruleCounts(cfg, rulesPath, owners, allowed, blocked) {
+	const counts = { direct: 0, proxy: 0, ads: 0, privacy: 0, allow: 0 };
+	for (let name in blocked)
+		owners[name] = blocked[name];
+	for (let name in allowed)
+		if (!owners[name])
+			owners[name] = 'allow';
+	for (let key in ['direct', 'proxy'])
+		for (let range in cfg[key].ranges)
+			owners[range.cidr] = key;
+	for (let name in owners)
+		counts[owners[name]]++;
+	for (let key in ['cn-domain', 'cn-ipv4', 'cn-ipv6']) {
+		const file = fs.open(rulesPath + '/' + key + '.txt', 'r');
+		if (!file)
+			continue;
+		let count = 0, line;
+		while ((line = file.read('line')) != null) {
+			const value = trim(line);
+			if (value && !owners[value])
+				count++;
+		}
+		file.close();
+		counts[key] = count;
+	}
+	return counts;
+}
+
 function listener(cfg, server) {
 	const mode = cfg.udp ? 'tcp_and_udp' : 'tcp_only';
 	if (cfg.mode == 'ss') {
@@ -121,14 +149,15 @@ proxy-server ${proxy} -name outbound
 	for (let key in ['ads', 'privacy'])
 		if (cfg[key])
 			for (let name in lines(rulesPath + '/' + key + '.txt'))
-				if (!length(filter(allowed, (parent) => within(name, parent))))
-					blocked[name] = true;
+				if (!blocked[name] && !length(filter(allowed, (parent) => within(name, parent))))
+					blocked[name] = key;
 	for (let name in keys(blocked))
 		config += 'address /' + name + '/#\n';
 	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
 	config += 'domain-rules /www.baidu.com/ -no-cache\n';
 	config += 'domain-rules /www.gstatic.com/ -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
+	return ruleCounts(cfg, rulesPath, routing, allowed, blocked);
 }
 
 function portsFree() {
@@ -217,13 +246,13 @@ function prepare() {
 	const manifest = json(fs.readfile(rulesPath + '/manifest.json'));
 	require(validRuleManifest(manifest), 'Rules manifest is invalid');
 	listener(cfg, server);
-	dnsConfig(cfg, native, server, rulesPath);
+	const rule_counts = dnsConfig(cfg, native, server, rulesPath);
 	const nativeSources = routeExclusions();
 	fs.writefile(run + '/firewall.nft', firewall(cfg, devices, native, rulesPath, resolved, nativeSources));
 	fs.writefile(run + '/rules-path', rulesPath + '\n');
 	fs.writefile(run + '/lan.nft', join(', ', map(devices.lan, (name) => sprintf('%J', name))));
 	fs.writefile(run + '/meta.json', sprintf('%J', {
-		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, udp: cfg.udp, ipv6: cfg.ipv6
+		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, udp: cfg.udp, ipv6: cfg.ipv6
 	}));
 	return cfg.mode;
 }

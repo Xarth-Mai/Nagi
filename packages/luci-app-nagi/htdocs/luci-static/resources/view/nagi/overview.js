@@ -201,7 +201,7 @@ return view.extend({
 		show(initial);
 		poll.add(() => L.resolveDefault(nagi.status(), {}).then(show), 5);
 		return map.render().then((content) => E('div', { 'class': 'nagi-overview' }, [
-			E('link', { rel: 'stylesheet', href: L.resource('nagi.css') }),
+			nagi.stylesheet(),
 			E('div', { 'class': 'nagi-brand' }, [
 				E('h2', {}, 'Nagi · 凪'),
 				E('p', { lang: 'en' }, 'Quiet by design.')
