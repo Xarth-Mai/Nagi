@@ -23,9 +23,9 @@ PROCD_INSTANCES=""
 PROCD_CUR_INSTANCE=""
 
 procd_lock() {
-	if ! flock -n 1000 2>/dev/null; then
-		exec 1000>"$PROCD_LOCK_FILE"
-		flock 1000
+	if ! flock -n 8 2>/dev/null; then
+		exec 8>"$PROCD_LOCK_FILE"
+		flock 8
 	fi
 }
 
@@ -382,7 +382,8 @@ class NetworkWaitScriptTest(unittest.TestCase):
         run_dir = work / 'run'
         run_dir.mkdir(exist_ok=True)
         (run_dir / 'wait-token').write_text('tok123\n')
-        uptime = int(float(Path('/proc/uptime').read_text().split()[0]))
+        uptime = 1000
+        (work / 'uptime').write_text(f'{uptime}.00 0.00\n')
         (run_dir / 'wait-since').write_text(f'{uptime - since_offset}\n')
         (work / 'rcs').write_text('\n'.join(str(rc) for rc in ready_rcs) + '\n')
 
@@ -407,7 +408,9 @@ sleep() {
 	fi
 }
 '''
-        body = '\n'.join(WAIT_SCRIPT.splitlines()[1:]).replace('RUN=/var/run/nagi', f'RUN={run_dir}', 1)
+        body = '\n'.join(WAIT_SCRIPT.splitlines()[1:])
+        body = body.replace('RUN=/var/run/nagi', f'RUN={run_dir}', 1)
+        body = body.replace('</proc/uptime', '<"$FIXTURE/uptime"', 1)
         subprocess.run(
             ['sh', '-s', '--', 'tok123', mode],
             input=stub + '\n' + body,
