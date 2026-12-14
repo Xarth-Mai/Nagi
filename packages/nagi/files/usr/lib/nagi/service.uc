@@ -5,7 +5,8 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import {
 	run, baseRules, currentRules, proxyPort, socksPort, dnsPort, selectDnsPort, directDnsPort, foreignDnsPort, ip, within, require,
-	settings, safeNetwork, nativeDns, readCommand, mark, mask, routeTable, routePriority, validRuleManifest, socksAuthority
+	resetError, errorCode, items, option, settings, safeNetwork, nativeDns, readCommand, mark, mask, routeTable, routePriority,
+	validRuleManifest, socksAuthority, EX_RUNTIME, EX_TRANSIENT_DNS
 } from './config.uc';
 import { firewall } from './firewall.uc';
 
@@ -171,7 +172,7 @@ function portsFree() {
 				occupied = true;
 		}
 	}
-	require(!occupied, 'A Nagi listener port is already in use');
+	require(!occupied, 'A Nagi listener port is already in use', EX_RUNTIME);
 }
 
 function netifdFallback(rule) {
@@ -198,11 +199,19 @@ function sourcePolicy4(rule) {
 	return address + '/' + prefix;
 }
 
-function routeExclusions() {
+function isOwnRule(rule) {
+	return +rule.priority == routePriority && +rule.table == routeTable &&
+		rule.fwmark != null && int(rule.fwmark, 16) == int(mark, 16) &&
+		rule.fwmask != null && int(rule.fwmask, 16) == int(mask, 16);
+}
+
+function routeExclusions(ignoreOwn) {
 	const nativeSources = {};
 	for (let family in ['-4', '-6']) {
 		const rules = json(readCommand('ip ' + family + ' -j -N rule show'));
 		for (let rule in rules) {
+			if (ignoreOwn && isOwnRule(rule))
+				continue;
 			require(+rule.priority != routePriority && +rule.table != routeTable, 'Nagi policy-routing priority or table is already in use');
 			const source = family == '-4' ? sourcePolicy4(rule) : null;
 			if (source) {
@@ -219,10 +228,46 @@ function routeExclusions() {
 					'Nagi routing mark overlaps an existing policy rule');
 			}
 		}
-		const routes = json(readCommand('ip ' + family + ' -j -N route show table all'));
-		require(!length(filter(routes, (r) => +r.table == routeTable)), 'Nagi route table contains foreign routes');
+		if (!ignoreOwn) {
+			const routes = json(readCommand('ip ' + family + ' -j -N route show table all'));
+			require(!length(filter(routes, (r) => +r.table == routeTable)), 'Nagi route table contains foreign routes');
+		}
 	}
-	return keys(nativeSources);
+	return sort(keys(nativeSources));
+}
+
+function networkFingerprint(devices, native, nativeSources) {
+	const scoped = sort(map(native.scoped, (s) => s.address + '%' + s.device + '=' + s.local));
+	return sprintf('%J\n', {
+		lan: devices.lan,
+		wan: devices.wan,
+		dns: native.addresses,
+		scoped,
+		sources: nativeSources
+	});
+}
+
+function networkState(includeRoutes) {
+	const main = uci.get_all('nagi', 'main') ?? {};
+	if (!option(main, 'enabled', '0'))
+		return 'disabled';
+	const lan = items(main.lan_interfaces);
+	require(length(lan) >= 1 && length(lan) <= 8, 'Select one to eight trusted LAN networks');
+	for (let name in lan)
+		require(match(name, /^[a-zA-Z0-9_]+$/), 'Invalid LAN network name');
+	const devices = safeNetwork(uci, lan);
+	const native = nativeDns(uci);
+	const nativeSources = includeRoutes ? routeExclusions(true) : [];
+	return includeRoutes ? networkFingerprint(devices, native, nativeSources) : 'ready';
+}
+
+function resolveHost(host) {
+	const file = fs.popen('/usr/bin/resolveip -t 4 ' + host + ' 2>/dev/null');
+	const result = file?.read('all') ?? '';
+	const rc = file?.close();
+	const resolved = rc == 0 ? filter(map(split(result, '\n'), ip), (a) => a) : [];
+	require(length(resolved) >= 1 && length(resolved) <= 32, 'Outbound bootstrap DNS did not resolve', EX_TRANSIENT_DNS);
+	return resolved;
 }
 
 function prepare() {
@@ -231,9 +276,7 @@ function prepare() {
 		return 'disabled';
 	const devices = safeNetwork(uci, cfg.lan);
 	const native = nativeDns(uci);
-	const resolved = ip(cfg.server) ? [cfg.server] : filter(map(
-		split(readCommand('/usr/bin/resolveip -t 4 ' + cfg.server), '\n'), ip), (a) => a);
-	require(length(resolved) >= 1 && length(resolved) <= 32, 'Outbound bootstrap DNS did not resolve');
+	const resolved = ip(cfg.server) ? [cfg.server] : resolveHost(cfg.server);
 	for (let target in resolved)
 		require(!match(target, /^(127\.|::1$|0\.|::$|169\.254\.|fe80:)/), 'Outbound cannot use loopback or a scoped address');
 	const server = resolved[0];
@@ -245,22 +288,30 @@ function prepare() {
 	require(rulesPath && match(rulesPath, /^\/[a-zA-Z0-9_./-]+$/), 'Rules directory is invalid');
 	const manifest = json(fs.readfile(rulesPath + '/manifest.json'));
 	require(validRuleManifest(manifest), 'Rules manifest is invalid');
+	const nativeSources = routeExclusions(false);
 	listener(cfg, server);
 	const rule_counts = dnsConfig(cfg, native, server, rulesPath);
-	const nativeSources = routeExclusions();
 	fs.writefile(run + '/firewall.nft', firewall(cfg, devices, native, rulesPath, resolved, nativeSources));
 	fs.writefile(run + '/rules-path', rulesPath + '\n');
 	fs.writefile(run + '/lan.nft', join(', ', map(devices.lan, (name) => sprintf('%J', name))));
+	fs.writefile(run + '/net-fingerprint', networkFingerprint(devices, native, nativeSources));
 	fs.writefile(run + '/meta.json', sprintf('%J', {
 		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, udp: cfg.udp, ipv6: cfg.ipv6
 	}));
 	return cfg.mode;
 }
 
+resetError();
 try {
 	switch (ARGV[0]) {
 	case 'prepare':
 		print(prepare());
+		break;
+	case 'network-ready':
+		print(networkState(false));
+		break;
+	case 'network-fingerprint':
+		print(networkState(true));
 		break;
 	case 'preflight':
 		portsFree();
@@ -274,7 +325,7 @@ try {
 } catch (error) {
 	// The error channel is exposed to LuCI and must contain no raw configuration values.
 	const reason = replace(error.message ?? '', /[\r\n].*$/s, '');
-	warn(match(reason, /^(Invalid |Unsupported |Expected |Required |Native |Select |Choose |Disable |Custom |WAN |LAN |Selected |SOCKS5 |Shadowsocks |Configure |Install |Outbound |Rules |A Nagi |Nagi |Cannot |Global |Direct )/)
+	warn(match(reason, /^(Invalid |Unsupported |Expected |Required |Native |Network |Select |Choose |Disable |Custom |WAN |LAN |Selected |SOCKS5 |Shadowsocks |Configure |Install |Outbound |Rules |A Nagi |Nagi |Cannot |Global |Direct )/)
 		? reason + '\n' : 'Nagi system check failed\n');
-	exit(1);
+	exit(errorCode());
 }

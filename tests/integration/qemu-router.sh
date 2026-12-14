@@ -126,6 +126,8 @@ commit nagi
 UCI
 	/etc/init.d/nagi start || true
 	grep -F 'Install hev-socks5-tproxy first' /var/run/nagi/status-reason
+	ubus call nagi status | jsonfilter -e '@.service_status' | grep -Fx error
+	ubus call nagi logs | grep -F 'Service: failed (Install hev-socks5-tproxy first)'
 	if nft list table inet nagi >/dev/null 2>&1; then exit 1; fi
 	test "$(uci get nagi.main.server)" = 200.30.1.2
 	echo 'Missing outbound core: native network and settings preserved'
@@ -137,6 +139,7 @@ custom_rule() (
 	trap 'ip -6 rule del priority 11981 from 2001:db8:4444::/64 iif nagil lookup main' EXIT
 	/etc/init.d/nagi start || true
 	grep -Fx 'Custom source or interface policy routing requires native routing' /var/run/nagi/status-reason
+	ubus call nagi status | jsonfilter -e '@.service_status' | grep -Fx error
 	if nft list table inet nagi >/dev/null 2>&1; then exit 1; fi
 	ip -6 rule show | grep -E '^11981:.*iif nagil lookup main$'
 	echo 'Custom interface policy: Nagi stayed inactive and preserved native rules'
@@ -314,6 +317,130 @@ NFT
 	test "$(cat /var/run/nagi/update-status)" = current
 	echo 'Unreachable SOCKS5 fell back to direct HTTPS and verified the current rules'
 fi
+
+lifecycle_tests() {
+	uci batch <<'UCI'
+set nagi.main.enabled=1
+set nagi.main.outbound=socks5
+set nagi.main.server=200.30.1.2
+set nagi.main.port=8083
+commit nagi
+UCI
+	/etc/init.d/nagi stop
+	ifdown wan
+	ifdown nagi_backup
+	for count in $(seq 1 10); do
+		[ "$(ubus call network.interface.wan status | jsonfilter -e '@.up' 2>/dev/null || echo false)" = false ] &&
+			[ "$(ubus call network.interface.nagi_backup status | jsonfilter -e '@.up' 2>/dev/null || echo false)" = false ] && break
+		sleep 1
+	done
+
+	# Start while WAN is down -> waiting_network, native direct kept, network_wait running.
+	/etc/init.d/nagi start
+	sleep 1
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network
+	test "$(ubus call nagi status | jsonfilter -e '@.dns')" = native
+	test "$(ubus call nagi status | jsonfilter -e '@.outbound')" = ''
+	! nft list table inet nagi >/dev/null 2>&1
+	wait_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.network_wait.pid')"
+	[ -n "$wait_pid" ]
+	wait_token="$(cat /var/run/nagi/wait-token)"
+	wait_since="$(cat /var/run/nagi/wait-since)"
+	ubus call nagi logs | grep -F 'Service: waiting for network'
+
+	# Duplicate network events while waiting do not restart network_wait or reset backoff.
+	/etc/init.d/nagi reload interface
+	/etc/init.d/nagi reload interface
+	test "$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.network_wait.pid')" = "$wait_pid"
+	test "$(cat /var/run/nagi/wait-token)" = "$wait_token"
+	test "$(cat /var/run/nagi/wait-since)" = "$wait_since"
+
+	# Stop while waiting cancels wait and ignores queued recovery/interface events.
+	/etc/init.d/nagi stop
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = stopped
+	test ! -e /var/run/nagi/wait-token
+	/etc/init.d/nagi recover
+	/etc/init.d/nagi reload interface
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = stopped
+
+	# Disable via UCI while waiting removes network_wait and stays disabled.
+	/etc/init.d/nagi start
+	sleep 1
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network
+	uci set nagi.main.enabled=0
+	uci commit nagi
+	/etc/init.d/nagi reload config
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = disabled
+	test ! -e /var/run/nagi/wait-token
+	/etc/init.d/nagi reload interface
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = disabled
+
+	# Config error while waiting leaves waiting_network and does not retry on interface events.
+	uci set nagi.main.enabled=1
+	uci commit nagi
+	/etc/init.d/nagi start
+	sleep 1
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network
+	uci add_list nagi.rules.bypass_device=invalid-device-address
+	uci commit nagi
+	/etc/init.d/nagi reload config || true
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = error
+	test ! -e /var/run/nagi/wait-token
+	/etc/init.d/nagi reload interface
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = error
+	uci delete nagi.rules.bypass_device
+	uci commit nagi
+
+	# Single-WAN readiness in dual-WAN setup auto-recovers and removes network_wait.
+	/etc/init.d/nagi start
+	sleep 1
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network
+	ifup wan
+	for count in $(seq 1 20); do
+		[ -f /var/run/nagi/generation ] && break
+		sleep 1
+	done
+	test -f /var/run/nagi/generation
+	test ! -e /var/run/nagi/wait-token
+	[ -z "$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.network_wait.pid' 2>/dev/null || true)" ]
+	nft list set inet nagi wan | grep -F '"nagiw"'
+	! nft list set inet nagi wan | grep -F '"nagib"'
+
+	# Unchanged interface event (DHCP renew) keeps existing generation.
+	gen_before="$(cat /var/run/nagi/generation)"
+	/etc/init.d/nagi reload interface
+	test "$(cat /var/run/nagi/generation)" = "$gen_before"
+
+	# Second WAN coming up updates @wan set via interface trigger.
+	ifup nagi_backup
+	for count in $(seq 1 15); do
+		nft list set inet nagi wan 2>/dev/null | grep -F '"nagib"' && break
+		sleep 1
+	done
+	nft list set inet nagi wan | grep -F '"nagiw"'
+	nft list set inet nagi wan | grep -F '"nagib"'
+
+	# Outage while running falls back to waiting_network, then recovers via network_wait event.
+	ifdown wan
+	ifdown nagi_backup
+	for count in $(seq 1 15); do
+		[ "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network ] && break
+		sleep 1
+	done
+	test "$(ubus call nagi status | jsonfilter -e '@.service_status')" = waiting_network
+	! nft list table inet nagi >/dev/null 2>&1
+	ifup wan
+	ifup nagi_backup
+	for count in $(seq 1 20); do
+		[ -f /var/run/nagi/generation ] && break
+		sleep 1
+	done
+	test -f /var/run/nagi/generation
+	test ! -e /var/run/nagi/wait-token
+	echo 'Lifecycle wait, dedup, stop/disable, dual-WAN and outage recovery: PASS'
+}
+lifecycle_tests
+
 /etc/init.d/nagi stop
 apk --repositories-file /dev/null del luci-i18n-nagi-zh-cn luci-app-nagi nagi nagi-rules
 ! nft list table inet nagi >/dev/null 2>&1

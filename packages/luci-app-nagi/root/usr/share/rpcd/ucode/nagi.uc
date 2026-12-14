@@ -31,23 +31,44 @@ return {
 			call: function() {
 				const uci = cursor();
 				const source = ruleSource(uci);
-				const meta = readJson(run + 'meta.json');
-				const parts = split(trim(fs.readfile(run + 'state') ?? ''), ' ');
+				const enabled = uci.get('nagi', 'main', 'enabled') == '1';
+				const hasGen = !!fs.access(run + 'generation');
+				const hasWait = !!fs.access(run + 'wait-token');
+				const meta = hasGen ? readJson(run + 'meta.json') : {};
+				const parts = hasGen ? split(trim(fs.readfile(run + 'state') ?? ''), ' ') : [];
 				const dns = lease('dns_lease'), proxy = dns && lease('proxy_lease');
+				const lifecycle = trim(fs.readfile(run + 'lifecycle') ?? '');
 				const reason = trim(fs.readfile(run + 'status-reason') ?? 'stopped');
+				const proxyState = proxy ? 'active' : (parts[1] == 'healthy' ? 'expired' : parts[1] || 'inactive');
+				let serviceStatus;
+				if (!enabled || lifecycle == 'disabled')
+					serviceStatus = 'disabled';
+				else if (hasGen) {
+					if (proxy)
+						serviceStatus = 'healthy';
+					else if (parts[0] == 'degraded' || parts[1] == 'degraded' || proxyState == 'expired')
+						serviceStatus = 'degraded';
+					else
+						serviceStatus = 'starting';
+				} else if (hasWait && lifecycle == 'waiting_network')
+					serviceStatus = 'waiting_network';
+				else if (lifecycle == 'error')
+					serviceStatus = 'error';
+				else
+					serviceStatus = 'stopped';
 				const saved = readJson('/etc/nagi/rules/current/manifest.json');
 				const installed = saved.version ? saved : readJson('/usr/share/nagi/rules/manifest.json');
-				const live = fs.access(run + 'generation') ? meta : {};
 				const updatePath = run + 'update-status';
 				const updateMtime = fs.stat(updatePath)?.mtime ?? 0;
 				return {
-					enabled: uci.get('nagi', 'main', 'enabled') == '1',
+					enabled,
+					service_status: serviceStatus,
 					dns: dns ? 'smartdns' : 'native',
 					dns_health: parts[0] || '',
-					proxy: proxy ? 'active' : (parts[1] == 'healthy' ? 'expired' : parts[1] || 'inactive'),
+					proxy: proxyState,
 					reason: parts[2] && parts[2] != 'none' ? parts[2] : proxy ? 'healthy' : reason,
-					rules: live.rules_release ?? live.rules ?? installed.release_version ?? installed.version,
-					rule_counts: live.rule_counts ?? {},
+					rules: meta.rules_release ?? meta.rules ?? installed.release_version ?? installed.version,
+					rule_counts: meta.rule_counts ?? {},
 					rule_source: source.url && fs.access(source.key) ? 'configured' : 'builtin',
 					outbound: meta.outbound ?? '',
 					udp: proxy && meta.udp == true,
@@ -81,7 +102,7 @@ return {
 		},
 		logs: {
 			call: function() {
-				const lines = split(output("/sbin/logread -e 'nagi: (Health:|Rule update:)' -l 30"), '\n');
+				const lines = split(output("/sbin/logread -e 'nagi: (Health:|Rule update:|Service:)' -l 30"), '\n');
 				return { lines: filter(lines, length) };
 			}
 		},

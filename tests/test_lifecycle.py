@@ -1,0 +1,460 @@
+# SPDX-License-Identifier: MPL-2.0
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+INIT_SCRIPT = (REPO / 'packages/nagi/files/etc/init.d/nagi').read_text()
+WAIT_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/network-wait.sh').read_text()
+
+
+def _init_body():
+    # Strip the rc.common shebang so the init script can run under a test harness.
+    return '\n'.join(INIT_SCRIPT.splitlines()[1:])
+
+
+HARNESS = r'''
+set -eu
+PROCD_LOCK_FILE="$FIXTURE/procd.lock"
+PROCD_INSTANCES=""
+PROCD_CUR_INSTANCE=""
+
+procd_lock() {
+	if ! flock -n 1000 2>/dev/null; then
+		exec 1000>"$PROCD_LOCK_FILE"
+		flock 1000
+	fi
+}
+
+procd_open_service() {
+	procd_lock
+	PROCD_INSTANCES=""
+	printf 'service:open\n' >>"$FIXTURE/procd.log"
+}
+
+procd_open_instance() {
+	PROCD_CUR_INSTANCE="$1"
+	PROCD_INSTANCES="$PROCD_INSTANCES $1"
+	printf 'instance:open:%s\n' "$1" >>"$FIXTURE/procd.log"
+}
+
+procd_set_param() {
+	local kind="$1"
+	shift
+	printf 'param:%s:%s:%s\n' "$PROCD_CUR_INSTANCE" "$kind" "$*" >>"$FIXTURE/procd.log"
+}
+
+procd_close_instance() {
+	printf 'instance:close:%s\n' "$PROCD_CUR_INSTANCE" >>"$FIXTURE/procd.log"
+}
+
+procd_close_service() {
+	service_triggers
+	printf 'service:close:%s\n' "${PROCD_INSTANCES# }" >>"$FIXTURE/procd.log"
+}
+
+procd_add_config_trigger() {
+	printf 'trigger:config:%s\n' "$*" >>"$FIXTURE/procd.log"
+}
+
+procd_add_raw_trigger() {
+	printf 'trigger:raw:%s\n' "$*" >>"$FIXTURE/procd.log"
+}
+
+procd_kill() {
+	printf 'service:kill\n' >>"$FIXTURE/procd.log"
+}
+
+start() {
+	procd_open_service nagi /etc/init.d/nagi
+	start_service "$@" || true
+	procd_close_service set
+}
+
+stop() {
+	procd_lock
+	stop_service "$@"
+	procd_kill nagi
+}
+
+restart() {
+	stop "$@"
+	start "$@"
+}
+
+reload() {
+	procd_lock
+	reload_service "$@"
+}
+
+logger() {
+	shift 2
+	printf '%s\n' "$*" >>"$FIXTURE/syslog.log"
+}
+
+uci() {
+	cat "$FIXTURE/uci.enabled" 2>/dev/null || echo 0
+}
+
+nft() {
+	printf 'nft %s\n' "$*" >>"$FIXTURE/net.log"
+	case "$1" in
+		list)
+			[ -f "$FIXTURE/nft.present" ]
+			return $?
+			;;
+		-c)
+			[ ! -f "$FIXTURE/fail.nft_check" ]
+			return $?
+			;;
+		-f)
+			[ ! -f "$FIXTURE/fail.nft_apply" ] || return 1
+			: > "$FIXTURE/nft.present"
+			return 0
+			;;
+		delete)
+			rm -f "$FIXTURE/nft.present"
+			return 0
+			;;
+	esac
+	return 0
+}
+
+ip() {
+	printf 'ip %s\n' "$*" >>"$FIXTURE/net.log"
+	local fam="$1" obj="$2" verb="$3"
+	if [ "$verb" = add ]; then
+		if [ "$fam" = -6 ] && [ "$obj" = rule ] && [ -f "$FIXTURE/fail.ip6_rule" ]; then
+			return 1
+		fi
+		: > "$FIXTURE/ip${fam}.${obj}"
+	elif [ "$verb" = del ]; then
+		rm -f "$FIXTURE/ip${fam}.${obj}"
+	fi
+	return 0
+}
+
+ucode() {
+	local cmd="$2"
+	printf 'ucode:%s\n' "$cmd" >>"$FIXTURE/ucode.log"
+	case "$cmd" in
+		prepare)
+			local rc
+			rc="$(cat "$FIXTURE/prepare.rc" 2>/dev/null || echo 0)"
+			if [ "$rc" != 0 ]; then
+				cat "$FIXTURE/prepare.err" >&2 2>/dev/null || true
+				return "$rc"
+			fi
+			local out
+			out="$(cat "$FIXTURE/prepare.out" 2>/dev/null || echo ss)"
+			if [ "$out" != disabled ]; then
+				printf 'secret-core\n' >"$RUN/core.json"
+				printf 'secret-curl\n' >"$RUN/curl.conf"
+				printf 'smartdns\n' >"$RUN/smartdns.conf"
+				printf 'table inet nagi {}\n' >"$RUN/firewall.nft"
+				printf '"br-lan"' >"$RUN/lan.nft"
+				printf '/usr/share/nagi/rules\n' >"$RUN/rules-path"
+				printf '{"outbound":"%s"}\n' "$out" >"$RUN/meta.json"
+				cat "$FIXTURE/fingerprint" >"$RUN/net-fingerprint" 2>/dev/null || printf '{"wan":["eth0"]}\n' >"$RUN/net-fingerprint"
+			fi
+			printf '%s\n' "$out"
+			return 0
+			;;
+		preflight)
+			[ ! -f "$FIXTURE/fail.preflight" ]
+			return $?
+			;;
+		network-ready)
+			local rc
+			rc="$(cat "$FIXTURE/ready.rc" 2>/dev/null || echo 0)"
+			[ "$rc" = 0 ] && printf 'ready\n'
+			return "$rc"
+			;;
+		network-fingerprint)
+			local rc
+			rc="$(cat "$FIXTURE/fp.rc" 2>/dev/null || echo 0)"
+			if [ "$rc" = 0 ]; then
+				cat "$FIXTURE/fp.out" 2>/dev/null || printf '{"wan":["eth0"]}\n'
+			fi
+			return "$rc"
+			;;
+	esac
+	return 0
+}
+'''
+
+
+class LifecycleInitTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+        self.run_dir = self.work / 'run'
+        self.run_dir.mkdir()
+        (self.work / 'uci.enabled').write_text('1\n')
+        (self.work / 'prepare.rc').write_text('0\n')
+        (self.work / 'prepare.out').write_text('ss\n')
+        (self.work / 'fingerprint').write_text('{"wan":["eth0"]}\n')
+        (self.work / 'fp.out').write_text('{"wan":["eth0"]}\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_init(self, action, *args):
+        body = _init_body().replace('RUN=/var/run/nagi', f'RUN={self.run_dir}', 1)
+        cmd_line = ' '.join([action, *args])
+        script = HARNESS + '\n' + body + '\n' + cmd_line + '\n'
+        return subprocess.run(
+            ['sh', '-s'],
+            input=script,
+            text=True,
+            capture_output=True,
+            env={**os.environ, 'FIXTURE': str(self.work)},
+            check=True,
+        )
+
+    def read_lines(self, name):
+        path = self.work / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_normal_boot_registers_runtime_instances_and_triggers(self):
+        self.run_init('start')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
+        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'starting')
+        self.assertTrue((self.run_dir / 'generation').is_file())
+        self.assertTrue((self.run_dir / 'active').is_file())
+        self.assertFalse((self.run_dir / 'wait-token').exists())
+        procd = self.read_lines('procd.log')
+        self.assertIn('service:close:outbound dns dns_selector health', procd)
+        self.assertTrue(any('trigger:raw:interface.* 3000 /etc/init.d/nagi reload interface' in line for line in procd))
+        self.assertTrue(any('trigger:raw:nagi.network_ready 500 /etc/init.d/nagi recover' in line for line in procd))
+        self.assertEqual(self.read_lines('syslog.log'), ['Service: starting'])
+
+    def test_transient_network_enters_wait_and_deduplicates_events(self):
+        (self.work / 'prepare.rc').write_text('10\n')
+        (self.work / 'prepare.err').write_text('WAN device is not ready\n')
+        (self.work / 'ready.rc').write_text('10\n')
+
+        self.run_init('start')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'waiting_network')
+        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'WAN device is not ready')
+        self.assertTrue((self.run_dir / 'wait-token').is_file())
+        self.assertTrue((self.run_dir / 'wait-since').is_file())
+        self.assertFalse((self.run_dir / 'generation').exists())
+        self.assertFalse((self.work / 'nft.present').exists())
+        token = (self.run_dir / 'wait-token').read_text().strip()
+        since = (self.run_dir / 'wait-since').read_text().strip()
+        self.assertIn(f'param:network_wait:command:/usr/lib/nagi/network-wait.sh {token} network', self.read_lines('procd.log'))
+
+        # Duplicate interface events while still not ready must keep wait-token, wait-since, and emit no extra log.
+        (self.work / 'procd.log').unlink()
+        self.run_init('reload', 'interface')
+        self.run_init('reload', 'interface')
+        self.assertEqual(self.read_lines('procd.log'), [])
+        self.assertEqual((self.run_dir / 'wait-token').read_text().strip(), token)
+        self.assertEqual((self.run_dir / 'wait-since').read_text().strip(), since)
+        self.assertEqual(self.read_lines('syslog.log'), ['Service: waiting for network (WAN device is not ready)'])
+
+    def test_transient_dns_enters_dns_wait_mode_and_preserves_wait_since(self):
+        (self.work / 'prepare.rc').write_text('11\n')
+        (self.work / 'prepare.err').write_text('Outbound bootstrap DNS did not resolve\n')
+        self.run_init('start')
+        token = (self.run_dir / 'wait-token').read_text().strip()
+        self.assertIn(f'param:network_wait:command:/usr/lib/nagi/network-wait.sh {token} dns', self.read_lines('procd.log'))
+
+    def test_recover_transitions_from_wait_to_running_and_clears_wait_state(self):
+        (self.work / 'prepare.rc').write_text('10\n')
+        (self.work / 'prepare.err').write_text('WAN device is not ready\n')
+        self.run_init('start')
+        self.assertTrue((self.run_dir / 'wait-token').is_file())
+
+        (self.work / 'prepare.rc').write_text('0\n')
+        (self.work / 'procd.log').unlink()
+        self.run_init('recover')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
+        self.assertTrue((self.run_dir / 'generation').is_file())
+        self.assertFalse((self.run_dir / 'wait-token').exists())
+        self.assertFalse((self.run_dir / 'wait-since').exists())
+        self.assertIn('service:close:outbound dns dns_selector health', self.read_lines('procd.log'))
+        self.assertEqual(
+            self.read_lines('syslog.log'),
+            ['Service: waiting for network (WAN device is not ready)', 'Service: network ready, starting'],
+        )
+
+    def test_stop_while_waiting_blocks_queued_recover_and_reloads(self):
+        (self.work / 'prepare.rc').write_text('10\n')
+        (self.work / 'prepare.err').write_text('WAN device is not ready\n')
+        self.run_init('start')
+
+        self.run_init('stop')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'stopped')
+        self.assertFalse((self.run_dir / 'wait-token').exists())
+        self.assertFalse((self.run_dir / 'active').exists())
+
+        # Network is now ready, but queued events must not revive a stopped service.
+        (self.work / 'prepare.rc').write_text('0\n')
+        (self.work / 'ready.rc').write_text('0\n')
+        (self.work / 'procd.log').unlink()
+        self.run_init('recover')
+        self.run_init('reload', 'interface')
+        self.run_init('reload', 'config')
+        self.assertEqual(self.read_lines('procd.log'), [])
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'stopped')
+        self.assertFalse((self.run_dir / 'generation').exists())
+
+    def test_disable_while_waiting_stops_wait_and_ignores_network_events(self):
+        (self.work / 'prepare.rc').write_text('10\n')
+        (self.work / 'prepare.err').write_text('WAN device is not ready\n')
+        self.run_init('start')
+
+        (self.work / 'uci.enabled').write_text('0\n')
+        (self.work / 'prepare.rc').write_text('0\n')
+        (self.work / 'prepare.out').write_text('disabled\n')
+        (self.work / 'procd.log').unlink()
+        self.run_init('reload', 'config')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'disabled')
+        self.assertFalse((self.run_dir / 'wait-token').exists())
+        self.assertIn('service:close:', self.read_lines('procd.log'))
+
+        (self.work / 'procd.log').unlink()
+        self.run_init('reload', 'interface')
+        self.assertEqual(self.read_lines('procd.log'), [])
+
+    def test_permanent_errors_never_wait_or_retry_on_interface_events(self):
+        for rc, msg in [(12, 'Custom firewall policies require native routing'), (13, 'Install hev-socks5-tproxy first')]:
+            with self.subTest(rc=rc):
+                (self.work / 'prepare.rc').write_text(f'{rc}\n')
+                (self.work / 'prepare.err').write_text(f'{msg}\n')
+                self.run_init('start')
+                self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'error')
+                self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), msg)
+                self.assertFalse((self.run_dir / 'wait-token').exists())
+                self.assertFalse((self.run_dir / 'active').exists())
+
+                (self.work / 'procd.log').unlink()
+                self.run_init('reload', 'interface')
+                self.assertEqual(self.read_lines('procd.log'), [])
+
+    def test_mid_setup_failure_rolls_back_nft_routes_and_runtime_secrets(self):
+        (self.work / 'fail.ip6_rule').touch()
+        self.run_init('start')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'error')
+        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'Nagi policy-routing setup failed')
+        self.assertFalse((self.work / 'nft.present').exists())
+        self.assertFalse((self.work / 'ip-4.route').exists())
+        self.assertFalse((self.work / 'ip-4.rule').exists())
+        self.assertFalse((self.work / 'ip-6.route').exists())
+        self.assertFalse((self.run_dir / 'generation').exists())
+        for secret in ('core.json', 'curl.conf', 'smartdns.conf', 'firewall.nft', 'meta.json', 'net-fingerprint'):
+            self.assertFalse((self.run_dir / secret).exists(), secret)
+
+    def test_interface_reload_skips_unchanged_fingerprint_and_restarts_on_change(self):
+        self.run_init('start')
+        gen1 = (self.run_dir / 'generation').read_text().strip()
+
+        # Identical fingerprint (e.g. DHCP renew with same L3 device and DNS): no restart.
+        (self.work / 'procd.log').unlink()
+        self.run_init('reload', 'interface')
+        self.assertEqual(self.read_lines('procd.log'), [])
+        self.assertEqual((self.run_dir / 'generation').read_text().strip(), gen1)
+
+        # Dual WAN / IPv6 DNS change: fingerprint differs -> restarts cleanly.
+        (self.work / 'fp.out').write_text('{"wan":["eth0","eth1"]}\n')
+        (self.work / 'fingerprint').write_text('{"wan":["eth0","eth1"]}\n')
+        self.run_init('reload', 'interface')
+        self.assertIn('service:kill', self.read_lines('procd.log'))
+        self.assertNotEqual((self.run_dir / 'generation').read_text().strip(), gen1)
+
+        # All WANs dropped while running -> transitions to waiting_network.
+        (self.work / 'fp.rc').write_text('10\n')
+        (self.work / 'prepare.rc').write_text('10\n')
+        (self.work / 'prepare.err').write_text('WAN device is not ready\n')
+        self.run_init('reload', 'interface')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'waiting_network')
+        self.assertTrue((self.run_dir / 'wait-token').is_file())
+        self.assertFalse((self.work / 'nft.present').exists())
+
+
+class NetworkWaitScriptTest(unittest.TestCase):
+    def _run_wait(self, work, mode, ready_rcs, since_offset):
+        run_dir = work / 'run'
+        run_dir.mkdir(exist_ok=True)
+        (run_dir / 'wait-token').write_text('tok123\n')
+        uptime = int(float(Path('/proc/uptime').read_text().split()[0]))
+        (run_dir / 'wait-since').write_text(f'{uptime - since_offset}\n')
+        (work / 'rcs').write_text('\n'.join(str(rc) for rc in ready_rcs) + '\n')
+
+        stub = r'''
+ucode() {
+	local rc
+	rc="$(head -n 1 "$FIXTURE/rcs" 2>/dev/null || echo 0)"
+	tail -n +2 "$FIXTURE/rcs" >"$FIXTURE/rcs.next" 2>/dev/null || true
+	mv -f "$FIXTURE/rcs.next" "$FIXTURE/rcs"
+	printf 'check:%s\n' "$rc" >>"$FIXTURE/events"
+	return "$rc"
+}
+ubus() {
+	printf 'ubus:%s\n' "$*" >>"$FIXTURE/events"
+	rm -f "$RUN/wait-token"
+	return 0
+}
+sleep() {
+	printf 'sleep:%s\n' "$1" >>"$FIXTURE/events"
+	if [ ! -s "$FIXTURE/rcs" ]; then
+		rm -f "$RUN/wait-token"
+	fi
+}
+'''
+        body = '\n'.join(WAIT_SCRIPT.splitlines()[1:]).replace('RUN=/var/run/nagi', f'RUN={run_dir}', 1)
+        subprocess.run(
+            ['sh', '-s', '--', 'tok123', mode],
+            input=stub + '\n' + body,
+            text=True,
+            env={**os.environ, 'FIXTURE': str(work)},
+            check=True,
+        )
+        return (work / 'events').read_text().splitlines()
+
+    def test_network_mode_catches_race_immediately_without_sleeping(self):
+        with tempfile.TemporaryDirectory() as d:
+            events = self._run_wait(Path(d), 'network', [0], 0)
+            self.assertEqual(events[0], 'check:0')
+            self.assertEqual(events[1], 'ubus:call service event {"type":"nagi.network_ready","data":{}}')
+
+    def test_dns_mode_sleeps_before_first_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            events = self._run_wait(Path(d), 'dns', [0], 0)
+            self.assertEqual(events[0], 'sleep:3')
+            self.assertEqual(events[1], 'check:0')
+            self.assertEqual(events[2], 'ubus:call service event {"type":"nagi.network_ready","data":{}}')
+
+    def test_backoff_schedule_3_10_30(self):
+        for offset, expected_sleep in [(5, 'sleep:3'), (45, 'sleep:10'), (150, 'sleep:30')]:
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as d:
+                events = self._run_wait(Path(d), 'network', [10], offset)
+                self.assertEqual(events, ['check:10', expected_sleep])
+
+
+class LuciStatusAndLogContractTest(unittest.TestCase):
+    def test_rpcd_log_filter_includes_service_lifecycle_events(self):
+        rpcd = (REPO / 'packages/luci-app-nagi/root/usr/share/rpcd/ucode/nagi.uc').read_text()
+        self.assertIn("nagi: (Health:|Rule update:|Service:)", rpcd)
+        for status in ('disabled', 'stopped', 'waiting_network', 'starting', 'healthy', 'degraded', 'error'):
+            self.assertIn(f"'{status}'", rpcd)
+
+    def test_chinese_translations_cover_all_seven_service_statuses(self):
+        po = (REPO / 'packages/luci-app-nagi/po/zh_Hans/nagi.po').read_text()
+        expected = {
+            'Disabled': '未启用',
+            'Stopped': '已停止',
+            'Waiting for network': '等待网络就绪',
+            'Starting': '正在启动',
+            'Running': '正常运行',
+            'Degraded': '已降级',
+            'Initialization failed': '初始化失败',
+        }
+        for msgid, msgstr in expected.items():
+            pattern = rf'msgid "{re.escape(msgid)}"\nmsgstr "{re.escape(msgstr)}"'
+            self.assertRegex(po, pattern)

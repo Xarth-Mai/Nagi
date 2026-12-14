@@ -22,6 +22,21 @@ export const routePriority = 11982;
 export const defaultCipher = 'chacha20-ietf-poly1305';
 export const defaultDomestic = ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'];
 export const defaultForeign = ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'];
+export const EX_RUNTIME = 1;
+export const EX_TRANSIENT = 10;
+export const EX_TRANSIENT_DNS = 11;
+export const EX_CONFIG = 12;
+export const EX_DEPENDENCY = 13;
+
+let lastErrorCode = EX_RUNTIME;
+
+function resetError() {
+	lastErrorCode = EX_RUNTIME;
+}
+
+function errorCode() {
+	return lastErrorCode;
+}
 
 function validRuleManifest(manifest) {
 	return manifest?.format == 1 && match(manifest.version, /^[a-f0-9]{16}$/) &&
@@ -73,15 +88,17 @@ function ruleSource(uci) {
 	return { url: official, key: officialRules + '/rules.pub' };
 }
 
-function require(ok, message) {
-	if (!ok)
+function require(ok, message, code) {
+	if (!ok) {
+		lastErrorCode = code ?? EX_CONFIG;
 		die(message);
+	}
 }
 
-function readCommand(command) {
+function readCommand(command, code) {
 	const file = fs.popen(command + ' 2>/dev/null');
 	let result = file?.read('all');
-	require(file?.close() == 0, 'Required system query failed');
+	require(file?.close() == 0, 'Required system query failed', code ?? EX_RUNTIME);
 	return result;
 }
 
@@ -196,12 +213,12 @@ function settings(uci) {
 	const username = main.username ?? '';
 	require(!match(password, /[[:cntrl:]]/) && length(password) <= 512, 'Invalid outbound password');
 	if (mode == 'ss') {
-		require(fs.access('/usr/bin/sslocal', 'x'), 'Install shadowsocks-rust-sslocal first');
+		require(fs.access('/usr/bin/sslocal', 'x'), 'Install shadowsocks-rust-sslocal first', EX_DEPENDENCY);
 		require(method in cipherMethods(), 'Shadowsocks encryption method is unsupported by the installed core');
 		require(noEncryption || password, 'Shadowsocks password is required');
 		require(validKey(method, password), 'Shadowsocks AEAD-2022 requires a valid Base64 key');
 	} else {
-		require(fs.access('/usr/bin/hev-socks5-tproxy', 'x'), 'Install hev-socks5-tproxy first');
+		require(fs.access('/usr/bin/hev-socks5-tproxy', 'x'), 'Install hev-socks5-tproxy first', EX_DEPENDENCY);
 		require(validSocksCredentials(username, password), 'SOCKS5 authentication requires both credentials (up to 127 bytes each)');
 	}
 	const dns = uci.get_all('nagi', 'dns') ?? {};
@@ -271,11 +288,22 @@ function safeNetwork(uci, selected) {
 	const wan = zones.wan;
 	require(wan && length(items(wan.network)) && !wan.device && !wan.subnet,
 		'Expected a WAN zone with explicit logical networks');
+	for (let network in items(wan.network))
+		require(match(network, /^[a-zA-Z0-9_]+$/), 'Unsupported WAN network name');
+	for (let network in selected) {
+		const matches = filter(values(zones), (z) => network in items(z.network));
+		require(length(matches) == 1, 'Selected network must belong to exactly one firewall zone');
+		const zone = matches[0];
+		require(zone.name != 'wan' && (zone.input ?? defaults.input) == 'ACCEPT' &&
+			!zone.device && !zone.subnet && !zone.family &&
+			length(filter(forwarding, (f) => f.src == zone.name && f.dest == 'wan')) == 1,
+			'Selected LAN requires an unrestricted forwarding policy to WAN');
+	}
 	const rpc = connect();
+	require(rpc, 'Network service is not ready', EX_TRANSIENT);
 	let ingress = {}, egress = {};
 	function device(network) {
-		require(match(network, /^[a-zA-Z0-9_]+$/), 'Unsupported WAN network name');
-		const status = rpc?.call('network.interface.' + network, 'status');
+		const status = rpc.call('network.interface.' + network, 'status');
 		const name = status?.l3_device;
 		require(!name || match(name, /^[a-zA-Z0-9_.-]{1,15}$/), 'Unsupported interface device name');
 		return status?.up ? name : null;
@@ -285,20 +313,15 @@ function safeNetwork(uci, selected) {
 		if (name)
 			egress[name] = true;
 	}
-	require(length(keys(egress)), 'WAN device is not ready');
+	require(length(keys(egress)), 'WAN device is not ready', EX_TRANSIENT);
 	for (let network in selected) {
-		const matches = filter(values(zones), (z) => network in items(z.network));
-		require(length(matches) == 1, 'Selected network must belong to exactly one firewall zone');
-		const zone = matches[0];
-		require(zone.name != 'wan' && (zone.input ?? defaults.input) == 'ACCEPT' &&
-			!zone.device && !zone.subnet && !zone.family &&
-			length(filter(forwarding, (f) => f.src == zone.name && f.dest == 'wan')) == 1,
-			'Selected LAN requires an unrestricted forwarding policy to WAN');
 		const name = device(network);
-		require(name && !egress[name], 'LAN device is not ready or overlaps WAN');
+		require(name, 'LAN device is not ready', EX_TRANSIENT);
+		require(!egress[name], 'LAN device overlaps WAN', EX_CONFIG);
 		ingress[name] = true;
 	}
-	return { lan: keys(ingress), wan: keys(egress) };
+	rpc.disconnect();
+	return { lan: sort(keys(ingress)), wan: sort(keys(egress)) };
 }
 
 function linkLocal6(address) {
@@ -345,25 +368,30 @@ function nativeDns(uci) {
 			}
 		}
 	}
-	const addresses = keys(upstream), scopedServers = values(scoped);
+	const addresses = sort(keys(upstream)), scopedServers = map(sort(keys(scoped)), (key) => scoped[key]);
 	const invalid = filter(addresses, (address) =>
 		conditional[address] || linkLocal6(address) || match(address, /^(127\.|::1$|169\.254\.)/));
 	const conflicts = filter(scopedServers, (server) => conditional[server.address]);
 	const count = length(addresses) + length(scopedServers);
-	require(!length(invalid) && !length(conflicts) && count > 0 && count <= 16,
+	require(!length(invalid) && !length(conflicts) && count <= 16,
 		'Native DNS must have distinct global servers, separate from conditional forwarding');
+	if (count == 0)
+		require(false, cfg.noresolv != '1' ? 'Native DNS servers are not ready'
+			: 'Native DNS must have distinct global servers, separate from conditional forwarding',
+			cfg.noresolv != '1' ? EX_TRANSIENT : EX_CONFIG);
 	if (length(scopedServers)) {
 		const links = {};
 		for (let link in json(readCommand('ip -6 -j address show scope link')))
 			links[link.ifname] = map(filter(link.addr_info, (a) => !a.tentative && !a.dadfailed), (a) => ip(a.local));
 		for (let server in scopedServers) {
 			const local = filter(links[server.device] ?? [], linkLocal6);
-			require(length(local) && !(server.address in local), 'Native DNS interface needs a distinct local IPv6 link-local address');
+			require(length(local), 'Native DNS interface IPv6 link-local address is not ready', EX_TRANSIENT);
+			require(!(server.address in local), 'Native DNS interface needs a distinct local IPv6 link-local address');
 			server.local = local[0];
 		}
 	}
 	return { uid: +user[2], addresses, scoped: scopedServers };
 }
 
-export { require, readCommand, items, ip, domain, within, settings, safeNetwork, nativeDns, cipherMethods, validKey, ruleSource, validRuleManifest,
+export { require, resetError, errorCode, readCommand, items, option, ip, domain, within, settings, safeNetwork, nativeDns, cipherMethods, validKey, ruleSource, validRuleManifest,
 	socksAuthority, validSocksCredentials };

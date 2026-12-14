@@ -46,14 +46,14 @@ msgstr "DNS"
 msgid "Connect directly to"
 msgstr "指定直连"
 
-msgid "Direct fallback"
-msgstr "直连降级"
+msgid "Degraded"
+msgstr "已降级"
+
+msgid "Disabled"
+msgstr "未启用"
 
 msgid "Direct routing"
 msgstr "原生直连"
-
-msgid "Turned off"
-msgstr "已停用"
 
 msgid "Domestic HTTPS resolvers"
 msgstr "国内 HTTPS DNS"
@@ -97,6 +97,9 @@ msgstr "健康许可已过期"
 msgid "IP address or hostname"
 msgstr "IP 地址或域名"
 
+msgid "Initialization failed"
+msgstr "初始化失败"
+
 msgid "Install hev-socks5-tproxy to use SOCKS5."
 msgstr "使用 SOCKS5 需要安装 hev-socks5-tproxy。"
 
@@ -114,6 +117,15 @@ msgstr "规则清单无效"
 
 msgid "Invalid rule source URL"
 msgstr "规则源地址无效"
+
+msgid "Nagi failed to initialize: %s"
+msgstr "Nagi 初始化失败：%s"
+
+msgid "Nagi is waiting for the network to become ready. Traffic is using the direct connection."
+msgstr "Nagi 正在等待网络就绪，网络恢复后将自动启动，当前使用原生直连。"
+
+msgid "Nagi service is stopped. Traffic is using the direct connection."
+msgstr "Nagi 服务已停止，当前使用原生直连。"
 
 msgid "Native DNS"
 msgstr "原生 DNS"
@@ -236,13 +248,16 @@ msgid "Rules version"
 msgstr "规则版本"
 
 msgid "Running"
-msgstr "运行中"
+msgstr "正常运行"
 
 msgid "Runtime details"
 msgstr "运行详情"
 
 msgid "Select an encryption method supported by the installed Shadowsocks core."
 msgstr "请选择已安装的 Shadowsocks 核心支持的加密方式。"
+
+msgid "Selected LAN device overlaps with WAN."
+msgstr "所选 LAN 设备与 WAN 重叠。"
 
 msgid "Server"
 msgstr "服务器"
@@ -257,7 +272,7 @@ msgid "Split routing"
 msgstr "智能分流"
 
 msgid "Starting"
-msgstr "启动中"
+msgstr "正在启动"
 
 msgid "Stopped"
 msgstr "已停止"
@@ -288,3 +303,24 @@ msgstr "用户名"
 
 msgid "Using built-in rules"
 msgstr "使用内置规则"
+
+msgid "Waiting for LAN interface to become ready."
+msgstr "正在等待 LAN 接口就绪。"
+
+msgid "Waiting for WAN interface to become ready."
+msgstr "正在等待 WAN 接口就绪。"
+
+msgid "Waiting for native DNS IPv6 interface to become ready."
+msgstr "正在等待原生 DNS 的 IPv6 接口就绪。"
+
+msgid "Waiting for native DNS servers to become ready."
+msgstr "正在等待原生 DNS 就绪。"
+
+msgid "Waiting for network"
+msgstr "等待网络就绪"
+
+msgid "Waiting for outbound server hostname resolution."
+msgstr "正在等待出站服务器域名解析。"
+
+msgid "Waiting for the network service to become ready."
+msgstr "正在等待网络服务就绪。"

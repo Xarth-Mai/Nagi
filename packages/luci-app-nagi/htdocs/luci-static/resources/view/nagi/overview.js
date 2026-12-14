@@ -184,17 +184,23 @@ return view.extend({
 		const international = card(_('International test'), 'international', 'international');
 		const notice = E('p', { 'class': 'nagi-notice', 'aria-live': 'polite' });
 		function show(s) {
-			const active = s.proxy === 'active';
-			const starting = s.proxy === 'starting' || s.reason === 'starting';
+			const status = nagi.serviceStatus(s);
+			const active = status === 'healthy';
 			const dnsActive = s.dns === 'smartdns';
 			const dnsFailed = s.dns_health === 'degraded' || s.reason === 'dns_probe';
-			setState(proxy.value, !s.dns ? _('Unavailable') : active ? _('Running') :
-				!s.enabled ? _('Turned off') : starting ? _('Starting') : _('Direct fallback'),
-				active ? 'ok' : s.enabled && !starting ? 'bad' : '');
+			const tone = active ? 'ok' : (status === 'degraded' || status === 'error') ? 'bad' : '';
+			setState(proxy.value, !s.dns ? _('Unavailable') : nagi.statusLabel(status), tone);
 			setState(dns.value, !s.dns ? _('Unavailable') : dnsActive ? _('Running') :
 				dnsFailed ? _('Unavailable') : _('Native DNS'), dnsActive ? 'ok' : dnsFailed ? 'bad' : '');
-			const message = s.enabled && s.dns && !active && !starting
-				? _('Transparent proxy is inactive. Traffic is using the direct connection.') : '';
+			let message = '';
+			if (s.dns && status === 'waiting_network')
+				message = _('Nagi is waiting for the network to become ready. Traffic is using the direct connection.');
+			else if (s.dns && status === 'error')
+				message = _('Nagi failed to initialize: %s').format(nagi.reason(s.reason));
+			else if (s.dns && status === 'degraded')
+				message = _('Transparent proxy is inactive. Traffic is using the direct connection.');
+			else if (s.dns && status === 'stopped')
+				message = _('Nagi service is stopped. Traffic is using the direct connection.');
 			dom.content(notice, message);
 			notice.hidden = !message;
 		}

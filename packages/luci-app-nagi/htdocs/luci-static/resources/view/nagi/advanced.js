@@ -32,15 +32,25 @@ return view.extend({
 		const recent = E('pre', { 'class': 'nagi-runtime-log' });
 		const empty = E('p', { 'class': 'nagi-runtime-empty' }, _('No recent Nagi events'));
 		function show(state, lines) {
-			const active = state.proxy === 'active';
+			const status = nagi.serviceStatus(state);
+			const active = status === 'healthy';
 			const protocols = active ? ['TCP', state.udp ? 'UDP' : '', state.ipv6 ? 'IPv4 / IPv6' : 'IPv4']
 				.filter(Boolean).join(' · ') : '—';
+			let statusText = nagi.statusLabel(status);
+			if (status === 'degraded') {
+				const detail = state.proxy === 'expired' ? _('Health lease expired') :
+					state.reason && state.reason !== 'healthy' ? nagi.reason(state.reason) : '';
+				if (detail)
+					statusText += ' · ' + detail;
+			} else if (status === 'error' && state.reason) {
+				statusText += ' · ' + nagi.reason(state.reason);
+			}
 			const values = [
 				[_('Routing'), active ? _('Split routing') : _('Direct routing')],
 				[_('DNS'), state.dns === 'smartdns' ? 'SmartDNS' : _('Native DNS')],
 				[_('Transparent protocols'), protocols],
 				[_('Proxy protocol'), state.outbound === 'ss' ? 'Shadowsocks' : state.outbound === 'socks5' ? 'SOCKS5' : '—'],
-				[_('Service status'), state.proxy === 'expired' ? _('Health lease expired') : nagi.reason(state.reason)]
+				[_('Service status'), statusText]
 			];
 			dom.content(details, values.map(([label, value]) =>
 				E('div', {}, [E('dt', {}, label), E('dd', {}, value)])));

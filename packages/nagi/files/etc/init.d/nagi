@@ -3,9 +3,10 @@
 
 START=96
 USE_PROCD=1
-EXTRA_COMMANDS="validate update"
+EXTRA_COMMANDS="validate update recover"
 EXTRA_HELP="	validate    Check enabled configuration
-	update      Check and apply signed rule files"
+	update      Check and apply signed rule files
+	recover     Recover from a waiting network state"
 
 RUN=/var/run/nagi
 LIB=/usr/lib/nagi
@@ -18,9 +19,59 @@ runtime() {
 	mkdir -p "$RUN" && chmod 700 "$RUN"
 }
 
-message() {
-	printf '%s\n' "$1" > "$RUN/status-reason"
-	logger -t nagi "$1"
+uptime_now() {
+	local now _
+	read -r now _ </proc/uptime
+	printf '%s\n' "${now%%.*}"
+}
+
+set_lifecycle() {
+	local phase="$1" reason="$2" log_msg="${3:-}"
+	local prev_phase prev_reason
+	prev_phase="$(cat "$RUN/lifecycle" 2>/dev/null || true)"
+	prev_reason="$(cat "$RUN/status-reason" 2>/dev/null || true)"
+	printf '%s\n' "$phase" > "$RUN/lifecycle"
+	printf '%s\n' "$reason" > "$RUN/status-reason"
+	if [ -n "$log_msg" ] && { [ "$prev_phase" != "$phase" ] || [ "$prev_reason" != "$reason" ]; }; then
+		logger -t nagi "Service: $log_msg"
+	fi
+}
+
+clear_wait() {
+	rm -f "$RUN/wait-token" "$RUN/wait-since"
+}
+
+clean_runtime() {
+	rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" \
+		"$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/firewall.nft" \
+		"$RUN/lan.nft" "$RUN/rules-path" "$RUN/net-fingerprint"
+}
+
+enter_wait() {
+	local mode="$1" reason="$2" token tmp
+	token="$(cat "$RUN/wait-token" 2>/dev/null || true)"
+	if [ -z "$token" ]; then
+		tmp="$(mktemp "$RUN/.wait.XXXXXXXX")" || { fail_setup 'Nagi system check failed'; return 1; }
+		token="${tmp##*.}"
+		printf '%s\n' "$token" > "$tmp"
+		mv -f "$tmp" "$RUN/wait-token" || { rm -f "$tmp"; fail_setup 'Nagi system check failed'; return 1; }
+	fi
+	[ -f "$RUN/wait-since" ] || uptime_now > "$RUN/wait-since"
+	: > "$RUN/active"
+	set_lifecycle waiting_network "$reason" "waiting for network ($reason)"
+
+	procd_open_instance network_wait
+	procd_set_param command "$LIB/network-wait.sh" "$token" "$mode"
+	procd_set_param respawn 60 5 5
+	procd_close_instance
+	return 0
+}
+
+fail_setup() {
+	clear_wait
+	rm -f "$RUN/active"
+	set_lifecycle error "$1" "failed ($1)"
+	return 1
 }
 
 withdraw() {
@@ -42,15 +93,29 @@ withdraw() {
 }
 
 setup() {
-	withdraw || { message "Cannot withdraw Nagi firewall rules"; return 1; }
-	rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" "$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/rules-path"
-	local kind family ready
-	kind="$(ucode "$LIB/service.uc" prepare 2>"$RUN/error")" || {
-		message "$(cat "$RUN/error")"
+	withdraw || { fail_setup "Cannot withdraw Nagi firewall rules"; return 1; }
+	clean_runtime
+	local kind family ready rc reason was_waiting=0
+	[ -f "$RUN/wait-token" ] && was_waiting=1
+	rc=0
+	kind="$(ucode "$LIB/service.uc" prepare 2>"$RUN/error")" || rc=$?
+	if [ "$rc" != 0 ]; then
+		reason="$(cat "$RUN/error" 2>/dev/null || true)"
+		[ -n "$reason" ] || reason='Nagi system check failed'
+		if [ "$rc" = 10 ]; then
+			enter_wait network "$reason"
+			return $?
+		elif [ "$rc" = 11 ]; then
+			enter_wait dns "$reason"
+			return $?
+		fi
+		fail_setup "$reason"
 		return 1
-	}
+	fi
 	if [ "$kind" = disabled ]; then
-		printf 'disabled\n' > "$RUN/status-reason"
+		clear_wait
+		rm -f "$RUN/active"
+		set_lifecycle disabled disabled "disabled"
 		return 0
 	fi
 	# procd stops the previous instances asynchronously.
@@ -59,29 +124,39 @@ setup() {
 		sleep 1
 	done
 	[ "$ready" != 4 ] || ucode "$LIB/service.uc" preflight 2>"$RUN/error" || {
-		message "$(cat "$RUN/error")"
+		reason="$(cat "$RUN/error" 2>/dev/null || true)"
+		fail_setup "${reason:-A Nagi listener port is already in use}"
 		return 1
 	}
-	nft list table inet nagi >/dev/null 2>&1 && { message 'Nagi nftables table already exists'; return 1; }
+	nft list table inet nagi >/dev/null 2>&1 && { fail_setup 'Nagi nftables table already exists'; return 1; }
 	nft -c -f "$RUN/firewall.nft" >"$RUN/nft-error" 2>&1 || {
-		message 'Nagi firewall rules failed validation'
+		fail_setup 'Nagi firewall rules failed validation'
 		return 1
 	}
 	: > "$RUN/owns-nft"
-	nft -f "$RUN/firewall.nft" >>"$RUN/nft-error" 2>&1 || return 1
+	nft -f "$RUN/firewall.nft" >>"$RUN/nft-error" 2>&1 || {
+		fail_setup 'Nagi firewall rules failed to apply'
+		return 1
+	}
 	for family in 4 6; do
 		: > "$RUN/owns-route$family"
 		ip -"$family" route add local default dev lo table "$TABLE" &&
 			ip -"$family" rule add priority "$PRIORITY" fwmark "$MARK" lookup "$TABLE" || {
-			message 'Nagi policy-routing setup failed'
+			fail_setup 'Nagi policy-routing setup failed'
 			return 1
 		}
 	done
 	local token
-	token="$(mktemp "$RUN/.generation.XXXXXXXX")" || return 1
+	token="$(mktemp "$RUN/.generation.XXXXXXXX")" || { fail_setup 'Nagi system check failed'; return 1; }
 	printf '%s\n' "${token##*.}" > "$token"
-	mv -f "$token" "$RUN/generation" || return 1
-	printf 'starting\n' > "$RUN/status-reason"
+	mv -f "$token" "$RUN/generation" || { rm -f "$token"; fail_setup 'Nagi system check failed'; return 1; }
+	clear_wait
+	: > "$RUN/active"
+	if [ "$was_waiting" = 1 ]; then
+		set_lifecycle starting starting "network ready, starting"
+	else
+		set_lifecycle starting starting "starting"
+	fi
 
 	procd_open_instance outbound
 	if [ "$kind" = ss ]; then
@@ -113,7 +188,8 @@ start_service() {
 	exec 9>"$RUN/lock"
 	flock -x 9 || { exec 9>&-; return 1; }
 	if ! setup; then
-		withdraw
+		withdraw || true
+		clean_runtime
 		exec 9>&-
 		return 1
 	fi
@@ -124,19 +200,68 @@ stop_service() {
 	runtime || return 1
 	(
 		flock -x 9 || exit 1
+		clear_wait
+		rm -f "$RUN/active"
 		withdraw || exit 1
-		rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" "$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/rules-path"
-		printf 'stopped\n' > "$RUN/status-reason"
+		clean_runtime
+		if [ "$(uci -q get nagi.main.enabled || true)" = 1 ]; then
+			set_lifecycle stopped stopped "stopped"
+		else
+			set_lifecycle disabled disabled "disabled"
+		fi
 	) 9>"$RUN/lock"
 }
 
 reload_service() {
-	restart
+	runtime || return 1
+	local trigger="${1:-}"
+	if [ "$trigger" = interface ]; then
+		[ -f "$RUN/active" ] || return 0
+		[ "$(uci -q get nagi.main.enabled || true)" = 1 ] || return 0
+		if [ -f "$RUN/wait-token" ]; then
+			local rc=0
+			ucode "$LIB/service.uc" network-ready >/dev/null 2>&1 || rc=$?
+			[ "$rc" != 10 ] || return 0
+			start
+			return $?
+		fi
+		if [ -f "$RUN/generation" ]; then
+			local rc=0 current previous
+			current="$(ucode "$LIB/service.uc" network-fingerprint 2>/dev/null)" || rc=$?
+			if [ "$rc" = 0 ] && [ "$current" != disabled ]; then
+				previous="$(cat "$RUN/net-fingerprint" 2>/dev/null || true)"
+				[ "$current" != "$previous" ] || return 0
+			fi
+			restart
+			return $?
+		fi
+		return 0
+	fi
+	if [ "$trigger" = config ]; then
+		[ "$(cat "$RUN/lifecycle" 2>/dev/null || true)" != stopped ] || return 0
+	fi
+	if [ -f "$RUN/generation" ]; then
+		restart
+	else
+		start
+	fi
 }
 
 service_triggers() {
-	procd_add_reload_trigger nagi dhcp firewall network
-	procd_add_raw_trigger 'interface.*' 3000 /etc/init.d/nagi reload
+	local pkg
+	for pkg in nagi dhcp firewall network; do
+		procd_add_config_trigger 'config.change' "$pkg" /etc/init.d/nagi reload config
+	done
+	procd_add_raw_trigger 'interface.*' 3000 /etc/init.d/nagi reload interface
+	procd_add_raw_trigger 'nagi.network_ready' 500 /etc/init.d/nagi recover
+}
+
+recover() {
+	procd_lock
+	runtime || return 1
+	[ -f "$RUN/active" ] || return 0
+	[ -f "$RUN/wait-token" ] || return 0
+	start
 }
 
 validate() {
