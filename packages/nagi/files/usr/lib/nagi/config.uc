@@ -128,6 +128,70 @@ function items(value) {
 	return type(value) == 'array' ? value : value ? [value] : [];
 }
 
+// Compile untrusted UCI values into canonical, disjoint port ranges.
+function portRanges(values, name) {
+	let ranges = [];
+	for (let value in items(values)) {
+		const fields = type(value) == 'string' && match(value, /^([0-9]{1,5})(-([0-9]{1,5}))?$/);
+		require(fields, 'Invalid port or port range: ' + name);
+		const start = +fields[1], end = +(fields[3] || fields[1]);
+		require(start >= 1 && end <= 65535 && start <= end, 'Invalid port or port range: ' + name);
+		push(ranges, [start, end]);
+	}
+	ranges = sort(ranges, (a, b) => a[0] - b[0]);
+	let merged = [];
+	for (let range in ranges) {
+		const last = merged[-1];
+		if (last && range[0] <= last[1] + 1)
+			last[1] = max(last[1], range[1]);
+		else
+			push(merged, range);
+	}
+	return merged;
+}
+
+function portPolicy(rules) {
+	const presets = {
+		tcp_proxy: { common: ['22', '80', '443', '465', '587', '993', '995', '8080', '8443'], all: ['1-65535'] },
+		udp_proxy: { dns: ['53'], all: ['1-65535'] },
+		tcp_block: { none: [] },
+		udp_block: { quic: ['443'], none: [] }
+	};
+	const defaults = { tcp_proxy: 'common', udp_proxy: 'dns', tcp_block: 'none', udp_block: 'quic' };
+	const ports = {};
+	for (let key in keys(presets)) {
+		const mode = rules[key + '_mode'] ?? defaults[key];
+		require(type(mode) == 'string' && (mode == 'custom' || mode in keys(presets[key])),
+			'Invalid port strategy: ' + key);
+		// Validate saved custom lists even when another preset is selected.
+		const custom = portRanges(rules[key + '_ports'], key);
+		ports[key] = mode == 'custom' ? custom : portRanges(presets[key][mode], key);
+	}
+	// Blocks have priority; remove blocked intervals from the effective proxy ranges.
+	for (let proto in ['tcp', 'udp']) {
+		const key = proto + '_proxy';
+		let effective = [];
+		for (let range in ports[key]) {
+			let start = range[0];
+			for (let block in ports[proto + '_block']) {
+				if (block[1] < start)
+					continue;
+				if (block[0] > range[1])
+					break;
+				if (block[0] > start)
+					push(effective, [start, block[0] - 1]);
+				start = max(start, block[1] + 1);
+				if (start > range[1])
+					break;
+			}
+			if (start <= range[1])
+				push(effective, [start, range[1]]);
+		}
+		ports[key] = effective;
+	}
+	return ports;
+}
+
 function ip(value) {
 	if (type(value) != 'string' || !match(value, /^[0-9a-fA-F:.]+$/))
 		return null;
@@ -223,6 +287,7 @@ function settings(uci) {
 	}
 	const dns = uci.get_all('nagi', 'dns') ?? {};
 	const rules = uci.get_all('nagi', 'rules') ?? {};
+	const ports = portPolicy(rules);
 	const domestic = map(items(dns.domestic ?? defaultDomestic), endpoint);
 	const foreign = map(items(dns.foreign ?? defaultForeign), endpoint);
 	const probeUrl = endpoint(dns.probe_url || 'https://www.gstatic.com/generate_204');
@@ -253,7 +318,7 @@ function settings(uci) {
 		require(match(name, /^[a-zA-Z0-9_]+$/), 'Invalid LAN network name');
 	return {
 		mode, server, port: +port, password, username, method, lan, domestic, foreign, probeUrl, direct, proxy, allow, bypass,
-		udp: option(main, 'udp', '1'), ipv6: option(main, 'ipv6', '1'),
+		ports, tcp: !!length(ports.tcp_proxy), udp: !!length(ports.udp_proxy), ipv6: option(main, 'ipv6', '1'),
 		ads: option(main, 'ads', '1'), privacy: option(main, 'privacy', '1')
 	};
 }
@@ -393,5 +458,5 @@ function nativeDns(uci) {
 	return { uid: +user[2], addresses, scoped: scopedServers };
 }
 
-export { require, resetError, errorCode, readCommand, items, option, ip, domain, within, settings, safeNetwork, nativeDns, cipherMethods, validKey, ruleSource, validRuleManifest,
+export { require, resetError, errorCode, readCommand, items, option, portPolicy, ip, domain, within, settings, safeNetwork, nativeDns, cipherMethods, validKey, ruleSource, validRuleManifest,
 	socksAuthority, validSocksCredentials };

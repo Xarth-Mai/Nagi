@@ -15,11 +15,9 @@ return view.extend({
 	render([, initial, logs]) {
 		const map = new form.Map('nagi', _('Advanced settings'));
 		const traffic = map.section(form.NamedSection, 'main', 'main', _('Traffic'));
-		for (const [name, title] of [['udp', _('Allow UDP proxying')], ['ipv6', _('Allow IPv6 proxying')]]) {
-			const flag = traffic.option(form.Flag, name, title);
-			flag.default = '1';
-			flag.rmempty = false;
-		}
+		const ipv6 = traffic.option(form.Flag, 'ipv6', _('Allow IPv6 proxying'));
+		ipv6.default = '1';
+		ipv6.rmempty = false;
 
 		const resolver = map.section(form.NamedSection, 'dns', 'dns', _('DNS'));
 		resolver.option(form.DynamicList, 'domestic', _('Domestic HTTPS resolvers'));
@@ -34,8 +32,9 @@ return view.extend({
 		function show(state, lines) {
 			const status = nagi.serviceStatus(state);
 			const active = status === 'healthy';
-			const protocols = active ? ['TCP', state.udp ? 'UDP' : '', state.ipv6 ? 'IPv4 / IPv6' : 'IPv4']
-				.filter(Boolean).join(' · ') : '—';
+			const protocols = active && (state.tcp || state.udp) ?
+				[state.tcp ? 'TCP' : '', state.udp ? 'UDP' : '', state.ipv6 ? 'IPv4 / IPv6' : 'IPv4']
+					.filter(Boolean).join(' · ') : '—';
 			let statusText = nagi.statusLabel(status);
 			if (status === 'degraded') {
 				const detail = state.proxy === 'expired' ? _('Health lease expired') :
@@ -46,7 +45,7 @@ return view.extend({
 				statusText += ' · ' + nagi.reason(state.reason);
 			}
 			const values = [
-				[_('Routing'), active ? _('Split routing') : _('Direct routing')],
+				[_('Routing'), active && (state.tcp || state.udp) ? _('Split routing') : _('Direct routing')],
 				[_('DNS'), state.dns === 'smartdns' ? 'SmartDNS' : _('Native DNS')],
 				[_('Transparent protocols'), protocols],
 				[_('Proxy protocol'), state.outbound === 'ss' ? 'Shadowsocks' : state.outbound === 'socks5' ? 'SOCKS5' : '—'],

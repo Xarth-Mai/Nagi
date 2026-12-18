@@ -23,6 +23,45 @@ return view.extend({
 		automatic.default = '1';
 		automatic.rmempty = false;
 
+		const ports = map.section(form.NamedSection, 'rules', 'rules', _('Port strategy'));
+		ports.description = _('Blocked ports take priority over proxy ports. Other ports connect directly.');
+		for (const [key, title, fallback, presets] of [
+			['tcp_proxy', _('TCP proxy ports'), 'common', [
+				['all', _('All (1–65535)')], ['common', _('Common (22, 80, 443, 465, 587, 993, 995, 8080, 8443)')]
+			]],
+			['udp_proxy', _('UDP proxy ports'), 'dns', [
+				['all', _('All (1–65535)')], ['dns', _('DNS (53)')]
+			]],
+			['tcp_block', _('TCP blocked ports'), 'none', [['none', _('None')]]],
+			['udp_block', _('UDP blocked ports'), 'quic', [['none', _('None')], ['quic', _('QUIC (UDP 443)')]]]
+		]) {
+			const mode = ports.option(form.ListValue, key + '_mode', title);
+			mode.default = fallback;
+			mode.rmempty = false;
+			for (const [value, label] of presets)
+				mode.value(value, label);
+			mode.value('custom', _('Custom'));
+			if (key === 'udp_block')
+				mode.description = _('QUIC blocks all UDP traffic on destination port 443, without protocol detection.');
+
+			const list = ports.option(form.DynamicList, key + '_ports', _('Custom ports'),
+				_('Enter ports (443) or inclusive ranges (10000-20000). An empty list matches no ports.'));
+			list.depends(key + '_mode', 'custom');
+			list.retain = true;
+			list.placeholder = '10000-20000';
+			list.validate = (section, value) => {
+				for (const entry of Array.isArray(value) ? value : [value]) {
+					if (!entry)
+						continue;
+					const match = /^([0-9]{1,5})(?:-([0-9]{1,5}))?$/.exec(entry);
+					if (!match || match[0] !== entry || +match[1] < 1 || +(match[2] || match[1]) > 65535 ||
+						+match[1] > +(match[2] || match[1]))
+						return _('Invalid port or port range');
+				}
+				return true;
+			};
+		}
+
 		const devices = map.section(form.NamedSection, 'rules', 'rules', _('LAN devices'));
 		devices.description = _('Listed devices connect directly and still use Nagi for DNS requests sent to the router.');
 		const bypass = devices.option(form.DynamicList, 'bypass_device', _('Devices that connect directly'),

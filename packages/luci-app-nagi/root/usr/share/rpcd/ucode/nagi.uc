@@ -71,6 +71,7 @@ return {
 					rule_counts: meta.rule_counts ?? {},
 					rule_source: source.url && fs.access(source.key) ? 'configured' : 'builtin',
 					outbound: meta.outbound ?? '',
+					tcp: proxy && meta.tcp == true,
 					udp: proxy && meta.udp == true,
 					ipv6: proxy && meta.ipv6 == true,
 					ss: !!fs.access('/usr/bin/sslocal', 'x'),
