@@ -15,7 +15,22 @@ EOF
 		;;
 esac
 
-uci commit nagi
+# Preserve an explicitly disabled legacy UDP listener on first migration.
+uci -q get nagi.rules >/dev/null || uci set nagi.rules=rules || exit 1
+udp_mode=dns
+[ "$(uci -q get nagi.main.udp)" != 0 ] || udp_mode=custom
+for entry in tcp_proxy_mode:common udp_proxy_mode:"$udp_mode" tcp_block_mode:none udp_block_mode:quic; do
+	name=${entry%:*}
+	value=${entry#*:}
+	if ! uci -q get "nagi.rules.$name" >/dev/null; then
+		uci set "nagi.rules.$name=$value" || exit 1
+		if [ "$name" = udp_proxy_mode ] && [ "$value" = custom ]; then
+			uci -q delete nagi.rules.udp_proxy_ports
+		fi
+	fi
+done
+uci -q delete nagi.main.udp
+uci commit nagi || exit 1
 
 if [ -d /etc/nagi/rules ]; then
 	/usr/lib/nagi/update.sh prune || true

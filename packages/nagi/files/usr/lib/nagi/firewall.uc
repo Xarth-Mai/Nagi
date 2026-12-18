@@ -22,6 +22,10 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	script += set('wan', 'ifname', wan);
 	script += set('proxy_lease', 'ifname', [], 'flags timeout; timeout 30s;');
 	script += set('dns_lease', 'inet_service', [], 'flags timeout; timeout 20s;');
+	for (let key in keys(cfg.ports)) {
+		const elements = map(cfg.ports[key], (r) => r[0] == r[1] ? '' + r[0] : r[0] + '-' + r[1]);
+		script += set(key, 'inet_service', elements, 'flags interval;');
+	}
 	let bypass = '';
 	for (let entry in [['ether', 'ether_addr'], ['ip', 'ipv4_addr'], ['ip6', 'ipv6_addr']]) {
 		const family = entry[0], kind = entry[1];
@@ -66,11 +70,10 @@ ${join('', scoped)}	}
 	}
 	chain capture {
 		type filter hook prerouting priority -90; policy accept;
-${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp${cfg.udp ? ', udp' : ''} } jump eligible
+${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp, udp } jump eligible
 	}
 	chain eligible {
 		meta mark & ${mask} != 0 return
-		meta l4proto { tcp, udp } th dport 53 return
 		ip daddr @reserved4 return
 		ip6 daddr @reserved6 return
 		ip daddr @upstream4 return
@@ -78,6 +81,11 @@ ${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status !
 	`;
 	if (!cfg.ipv6)
 		script += 'meta nfproto ipv6 return\n';
+	// Everything in this chain is leased LAN-to-WAN original traffic.
+	for (let proto in ['tcp', 'udp'])
+		script += proto + ' dport @' + proto + '_block drop\n';
+	for (let proto in ['tcp', 'udp'])
+		script += proto + ' dport != @' + proto + '_proxy return\n';
 	for (let entry in [
 		['direct', 'return'], ['proxy', 'goto divert'], ['domain_proxy', 'goto divert'],
 		['domain_direct', 'return'], ['china', 'return']

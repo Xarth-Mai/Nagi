@@ -13,9 +13,6 @@ msgstr "高级设置"
 msgid "Allow IPv6 proxying"
 msgstr "允许代理 IPv6"
 
-msgid "Allow UDP proxying"
-msgstr "允许代理 UDP"
-
 msgid "Check for updates"
 msgstr "检查更新"
 
@@ -324,3 +321,48 @@ msgstr "正在等待出站服务器域名解析。"
 
 msgid "Waiting for the network service to become ready."
 msgstr "正在等待网络服务就绪。"
+
+msgid "Port strategy"
+msgstr "端口策略"
+
+msgid "Blocked ports take priority over proxy ports. Other ports connect directly."
+msgstr "屏蔽端口优先于代理端口，其他端口直连。"
+
+msgid "TCP proxy ports"
+msgstr "TCP 代理端口"
+
+msgid "UDP proxy ports"
+msgstr "UDP 代理端口"
+
+msgid "TCP blocked ports"
+msgstr "TCP 屏蔽端口"
+
+msgid "UDP blocked ports"
+msgstr "UDP 屏蔽端口"
+
+msgid "All (1–65535)"
+msgstr "全部（1–65535）"
+
+msgid "Common (22, 80, 443, 465, 587, 993, 995, 8080, 8443)"
+msgstr "常用（22、80、443、465、587、993、995、8080、8443）"
+
+msgid "DNS (53)"
+msgstr "DNS（53）"
+
+msgid "QUIC (UDP 443)"
+msgstr "QUIC（UDP 443）"
+
+msgid "Custom"
+msgstr "自定义"
+
+msgid "QUIC blocks all UDP traffic on destination port 443, without protocol detection."
+msgstr "QUIC 屏蔽所有目的端口为 443 的 UDP 流量，不识别协议内容。"
+
+msgid "Custom ports"
+msgstr "自定义端口"
+
+msgid "Enter ports (443) or inclusive ranges (10000-20000). An empty list matches no ports."
+msgstr "输入单端口（443）或闭区间（10000-20000），空列表不匹配任何端口。"
+
+msgid "Invalid port or port range"
+msgstr "无效的端口或端口范围"

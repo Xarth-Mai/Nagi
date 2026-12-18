@@ -12,6 +12,50 @@ test "$(uci get nagi.main.enabled)" = 0
 ubus list nagi
 ubus call nagi status
 echo 'APK install and initially disabled: PASS'
+test "$(uci get nagi.rules.tcp_proxy_mode)" = common
+test "$(uci get nagi.rules.udp_proxy_mode)" = dns
+test "$(uci get nagi.rules.tcp_block_mode)" = none
+test "$(uci get nagi.rules.udp_block_mode)" = quic
+
+cat >/tmp/nagi-port-policy.uc <<'UCODE'
+import { portPolicy } from '/usr/lib/nagi/config.uc';
+function equal(actual, expected) {
+	if (sprintf('%J', actual) != sprintf('%J', expected))
+		die('Unexpected effective port ranges: ' + sprintf('%J', actual));
+}
+const defaults = portPolicy({});
+equal(defaults.tcp_proxy, [[22,22],[80,80],[443,443],[465,465],[587,587],[993,993],[995,995],[8080,8080],[8443,8443]]);
+equal(defaults.udp_proxy, [[53,53]]);
+equal(defaults.tcp_block, []);
+equal(defaults.udp_block, [[443,443]]);
+const all = portPolicy({tcp_proxy_mode: 'all', udp_proxy_mode: 'all', udp_block_mode: 'none'});
+equal(all.tcp_proxy, [[1,65535]]);
+equal(all.udp_proxy, [[1,65535]]);
+const custom = portPolicy({
+	tcp_proxy_mode: 'custom', tcp_proxy_ports: ['100-200','50-120','201','200','65535','1'],
+	tcp_block_mode: 'custom', tcp_block_ports: ['80-100','65535'],
+	udp_proxy_mode: 'custom', udp_block_mode: 'custom', udp_block_ports: ['53']
+});
+equal(custom.tcp_proxy, [[1,1],[50,79],[101,201]]);
+equal(custom.tcp_block, [[80,100],[65535,65535]]);
+equal(custom.udp_proxy, []);
+equal(custom.udp_block, [[53,53]]);
+equal(portPolicy({udp_proxy_mode: 'all'}).udp_proxy, [[1,442],[444,65535]]);
+for (let value in ['0','65536','200-100','-1','1.5','1-','1,2','443 drop',''])
+{
+	let rejected = false;
+	try { portPolicy({udp_proxy_mode: 'custom', udp_proxy_ports: [value]}); }
+	catch { rejected = true; }
+	if (!rejected)
+		die('Invalid port accepted');
+}
+let rejected = false;
+try { portPolicy({tcp_proxy_mode: 'dns'}); } catch { rejected = true; }
+if (!rejected)
+	die('Invalid preset accepted');
+print('Port policy parsing and overlap: PASS\n');
+UCODE
+ucode /tmp/nagi-port-policy.uc
 
 ip netns add client
 ip netns add edge
@@ -27,6 +71,7 @@ ip -n edge link set lo up
 ip -n client addr add 172.29.1.2/24 dev cl
 ip -n client addr add 172.29.1.66/24 dev cl
 ip -n client addr add 172.29.1.77/24 dev cl
+ip -n client addr add 172.29.1.88/24 dev cl
 ip -n client -6 addr add 2001:db8:4444::2/64 dev cl nodad
 ip -n client link set cl up
 ip -n client route add default via 172.29.1.1
@@ -87,7 +132,9 @@ ip -6 -j rule show >/tmp/nagi-native-rules.json
 
 for protocol in tcp udp; do
 	for address in 200.30.1.4 2001:470:4444::2; do
-		ip netns exec edge ucode /nagi/socket-fixture.uc serve "$protocol" "$address" 8082 &
+		for port in 8082 $( [ "$protocol" = tcp ] && echo 80 || echo '53 443' ); do
+			ip netns exec edge ucode /nagi/socket-fixture.uc serve "$protocol" "$address" "$port" &
+		done
 	done
 done
 cat > /tmp/nagi-fixture-ssserver.json <<'JSON'
@@ -153,6 +200,14 @@ grep -Fx 'Invalid LAN device MAC or IP address' /var/run/nagi/status-reason
 if nft list table inet nagi >/dev/null 2>&1; then exit 1; fi
 uci revert nagi.rules.bypass_device
 echo 'Invalid device bypass address: native network preserved'
+uci set nagi.rules.udp_proxy_mode=custom
+uci add_list nagi.rules.udp_proxy_ports=65536
+if /etc/init.d/nagi validate; then exit 1; fi
+/etc/init.d/nagi start || true
+grep -Fx 'Invalid port or port range: udp_proxy' /var/run/nagi/status-reason
+! nft list table inet nagi >/dev/null 2>&1
+uci revert nagi.rules
+echo 'Invalid port range: native network preserved'
 
 limited() {
 	"$@" &
@@ -164,9 +219,10 @@ limited() {
 	return "$rc"
 }
 check() {
-	local protocol="$1" address="$2" expect="$3" source="${4:-}" got
-	got="$(limited ip netns exec client ucode /nagi/socket-fixture.uc client "$protocol" "$address" 8082 "$source")"
-	printf '%s %s peer=%s expected=%s\n' "$protocol" "$address" "$got" "$expect"
+	local protocol="$1" address="$2" expect="$3" source="${4:-}" port="${5:-}" got
+	[ -n "$port" ] || { [ "$protocol" = tcp ] && port=80 || port=53; }
+	got="$(limited ip netns exec client ucode /nagi/socket-fixture.uc client "$protocol" "$address" "$port" "$source")"
+	printf '%s %s:%s peer=%s expected=%s\n' "$protocol" "$address" "$port" "$got" "$expect"
 	[ "$got" = "$expect" ]
 }
 core() {
@@ -176,6 +232,7 @@ set nagi.main.enabled=1
 set nagi.main.outbound=$mode
 set nagi.main.server=200.30.1.2
 set nagi.main.port=$2
+add_list nagi.rules.bypass_device=172.29.1.88
 commit nagi
 UCI
 	[ "$mode" != ss ] || uci set nagi.main.password=fixture-secret
@@ -210,7 +267,13 @@ UCI
 	[ -n "$health_pid" ]
 	kill -STOP "$health_pid"
 	nft flush set inet nagi proxy_lease
-	nft add element inet nagi proxy_lease '{ "nagil" timeout 12s }'
+	nft add element inet nagi proxy_lease '{ "nagil" timeout 60s }'
+	# The default proxy scope excludes 8082; UDP 443 is blocked even on an otherwise direct target.
+	check tcp 200.30.1.4 172.29.1.2 '' 8082
+	check udp 200.30.1.4 172.29.1.2 '' 8082
+	check udp 200.30.1.4 172.29.1.88 172.29.1.88 443
+	if limited ip netns exec client ucode /nagi/socket-fixture.uc client udp 200.30.1.4 443; then exit 1; fi
+	if limited ip netns exec client ucode /nagi/socket-fixture.uc client udp 2001:470:4444::2 443; then exit 1; fi
 	for protocol in tcp udp; do
 		check "$protocol" 200.30.1.4 200.30.1.2
 		check "$protocol" 2001:470:4444::2 2001:470:4444::2
@@ -220,7 +283,10 @@ UCI
 	ip -4 route get 200.30.1.4 from 172.29.1.66 iif nagil | grep 'via 200.30.1.2 dev nagiw table 166'
 	ip -4 route get 200.30.1.4 from 172.29.1.77 iif nagil | grep 'via 172.30.177.2 dev nagib table 177'
 	echo 'Pinned IPv4 clients kept their own WAN routes while other clients were proxied'
-	sleep 13
+	nft flush set inet nagi proxy_lease
+	nft add element inet nagi proxy_lease '{ "nagil" timeout 1s }'
+	sleep 2
+	check udp 200.30.1.4 172.29.1.2 '' 443
 	check tcp 200.30.1.4 172.29.1.2
 	check udp 2001:470:4444::2 2001:db8:4444::2
 	kill -CONT "$health_pid"
@@ -229,6 +295,9 @@ UCI
 	! ip -4 rule show | grep -q '^11982:'
 	ip -4 -j rule show | cmp - /tmp/nagi-native-rules4.json
 	ip -6 -j rule show | cmp - /tmp/nagi-native-rules.json
+	check udp 200.30.1.4 172.29.1.2 '' 443
+	uci -q delete nagi.rules.bypass_device
+	uci commit nagi
 	printf '%s data path and teardown: PASS\n' "$mode"
 }
 core ss 8081
@@ -238,6 +307,43 @@ uci commit firewall
 /etc/init.d/firewall restart
 nft list flowtables | grep -q 'flowtable '
 core socks5 8083
+# Custom policy with no effective UDP proxy: blocking remains functional.
+uci batch <<'UCI'
+set nagi.rules.tcp_proxy_mode=custom
+add_list nagi.rules.tcp_proxy_ports=8080-8090
+set nagi.rules.tcp_block_mode=custom
+add_list nagi.rules.tcp_block_ports=80
+set nagi.rules.udp_proxy_mode=all
+set nagi.rules.udp_block_mode=custom
+add_list nagi.rules.udp_block_ports=1-65535
+set nagi.main.ipv6=0
+commit nagi
+UCI
+/etc/init.d/nagi start
+test "$(jsonfilter -i /var/run/nagi/meta.json -e '@.udp')" = false
+! grep -q '^udp:' /var/run/nagi/core.yaml
+health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
+kill -STOP "$health_pid"
+nft flush set inet nagi proxy_lease
+nft add element inet nagi proxy_lease '{ "nagil" timeout 45s }'
+check tcp 200.30.1.4 200.30.1.2 '' 8082
+if limited ip netns exec client ucode /nagi/socket-fixture.uc client tcp 200.30.1.4 80; then exit 1; fi
+if limited ip netns exec client ucode /nagi/socket-fixture.uc client udp 200.30.1.4 53; then exit 1; fi
+check udp 2001:470:4444::2 2001:db8:4444::2 '' 443
+kill -CONT "$health_pid"
+/etc/init.d/nagi stop
+uci batch <<'UCI'
+set nagi.rules.tcp_proxy_mode=common
+delete nagi.rules.tcp_proxy_ports
+set nagi.rules.tcp_block_mode=none
+delete nagi.rules.tcp_block_ports
+set nagi.rules.udp_proxy_mode=dns
+set nagi.rules.udp_block_mode=quic
+delete nagi.rules.udp_block_ports
+set nagi.main.ipv6=1
+commit nagi
+UCI
+echo 'Custom ranges, disabled effective UDP listener, IPv6 bypass: PASS'
 if [ -x /nagi/https-fixture ]; then
 	/etc/init.d/nagi start
 	for count in $(seq 1 20); do

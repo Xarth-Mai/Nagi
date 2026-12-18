@@ -45,6 +45,7 @@ function ruleCounts(cfg, rulesPath, owners, allowed, blocked) {
 }
 
 function listener(cfg, server) {
+	// TCP remains available for the existing health check even with no eligible TCP ports.
 	const mode = cfg.udp ? 'tcp_and_udp' : 'tcp_only';
 	if (cfg.mode == 'ss') {
 		const object = {
@@ -296,7 +297,7 @@ function prepare() {
 	fs.writefile(run + '/lan.nft', join(', ', map(devices.lan, (name) => sprintf('%J', name))));
 	fs.writefile(run + '/net-fingerprint', networkFingerprint(devices, native, nativeSources));
 	fs.writefile(run + '/meta.json', sprintf('%J', {
-		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, udp: cfg.udp, ipv6: cfg.ipv6
+		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, tcp: cfg.tcp, udp: cfg.udp, ipv6: cfg.ipv6
 	}));
 	return cfg.mode;
 }
