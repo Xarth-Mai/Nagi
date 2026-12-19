@@ -51,7 +51,7 @@ jobs:
           git -C "$RUNNER_TEMP/ucode" checkout --detach c26214c683b6b1ff3d2b1ec1a37a4796b456d7db
           cmake -S "$RUNNER_TEMP/ucode" -B "$RUNNER_TEMP/ucode-build"
           cmake --build "$RUNNER_TEMP/ucode-build" --target ucode
-          ucode_dyn='dynlink=fs,dynlink=uci,dynlink=ubus,dynlink=socket,dynlink=uloop,dynlink=/usr/lib/nagi/config.uc'
+          ucode_dyn='dynlink=fs,dynlink=uci,dynlink=ubus,dynlink=socket,dynlink=uloop,dynlink=./config.uc,dynlink=./firewall.uc,dynlink=/usr/lib/nagi/config.uc'
           for file in packages/nagi/files/usr/lib/nagi/*.uc packages/luci-app-nagi/root/usr/share/rpcd/ucode/*.uc; do
             case "$file" in
               */config.uc|*/firewall.uc) flag="module,$ucode_dyn" ;;
