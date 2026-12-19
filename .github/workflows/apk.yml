@@ -41,12 +41,24 @@ jobs:
       - name: Install SDK build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang curl file flex bison g++ gawk gcc gettext git libncurses-dev libssl-dev patch python3 rsync unzip wget xsltproc zstd
+          sudo apt-get install -y build-essential clang cmake curl file flex bison g++ gawk gcc gettext git libjson-c-dev libncurses-dev libssl-dev patch python3 rsync unzip wget xsltproc zstd
       - name: Run source checks
         run: |
           python3 -m unittest discover -s tests
-          find packages -type f \( -name '*.sh' -o -path '*/init.d/nagi' -o -path '*/uci-defaults/*' \) -print0 | xargs -0 -r -n 1 sh -n
+          find packages scripts -type f \( -name '*.sh' -o -path '*/init.d/nagi' -o -path '*/uci-defaults/*' \) -print0 | xargs -0 -r -n 1 sh -n
           find packages/luci-app-nagi/htdocs -name '*.js' -print0 | xargs -0 -r -n 1 node --check
+          git clone https://github.com/jow-/ucode.git "$RUNNER_TEMP/ucode"
+          git -C "$RUNNER_TEMP/ucode" checkout --detach c26214c683b6b1ff3d2b1ec1a37a4796b456d7db
+          cmake -S "$RUNNER_TEMP/ucode" -B "$RUNNER_TEMP/ucode-build"
+          cmake --build "$RUNNER_TEMP/ucode-build" --target ucode
+          ucode_dyn='dynlink=fs,dynlink=uci,dynlink=ubus,dynlink=socket,dynlink=uloop,dynlink=/usr/lib/nagi/config.uc'
+          for file in packages/nagi/files/usr/lib/nagi/*.uc packages/luci-app-nagi/root/usr/share/rpcd/ucode/*.uc; do
+            case "$file" in
+              */config.uc|*/firewall.uc) flag="module,$ucode_dyn" ;;
+              *) flag="$ucode_dyn" ;;
+            esac
+            "$RUNNER_TEMP/ucode-build/ucode" "-c$flag" -o - "$file" >/dev/null
+          done
       - name: Build target APKs
         env:
           FLAVOR: ${{ matrix.flavor }}

@@ -51,14 +51,6 @@ for name in nagi nagi-rules luci-app-nagi; do
 	mkdir -p "package/nagi-local/$name"
 	rsync -a --delete "$repo/packages/$name/" "package/nagi-local/$name/"
 done
-ucode_dyn='dynlink=fs,dynlink=uci,dynlink=ubus,dynlink=socket,dynlink=uloop,dynlink=/usr/lib/nagi/config.uc'
-for file in "$repo"/packages/nagi/files/usr/lib/nagi/*.uc "$repo"/packages/luci-app-nagi/root/usr/share/rpcd/ucode/*.uc; do
-	case "$file" in
-		*/config.uc|*/firewall.uc) flag="module,$ucode_dyn" ;;
-		*) flag="$ucode_dyn" ;;
-	esac
-	"$sdk/staging_dir/host/bin/ucode" "-c$flag" -o - "$file" >/dev/null
-done
 data=package/nagi-local/nagi-rules/data
 python3 "$repo/scripts/build-rules.py" "$data"
 if [ -s "$repo/rules/official/url" ]; then
