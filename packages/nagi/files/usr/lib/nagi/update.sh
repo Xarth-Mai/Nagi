@@ -30,7 +30,9 @@ if [ "${1:-}" = schedule ]; then
 			uptime="${uptime%%.*}"
 			due="$(cat "$run/update-due" 2>/dev/null || echo 0)"
 			case "$due" in ''|*[!0-9]*) due=0 ;; esac
-			random="$(od -An -N2 -tu2 /dev/urandom)"
+			read -r uuid </proc/sys/kernel/random/uuid
+			uuid="${uuid#*-}"
+			random=$((0x${uuid%%-*}))
 			if [ "$due" -eq 0 ]; then
 				printf '%s\n' "$((uptime + 900 + random % 3600))" >"$run/update-due.new" &&
 					mv -f "$run/update-due.new" "$run/update-due"
@@ -161,15 +163,11 @@ if [ -f "$run/generation" ] && [ "$(uci -q get nagi.main.enabled || true)" = 1 ]
 	trial=1
 	success=0
 	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart &&
-		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ] &&
-		[ "$(jsonfilter -i "$run/meta.json" -e '@.rules')" = "$version" ]; then
+		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ]; then
 		for _ in 1 2 3 4 5 6 7 8 9 10; do
 			sleep 1
 			[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ] || break
-			status="$(ubus call service list '{"name":"nagi"}' 2>/dev/null || true)"
-			if [ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.outbound.running' 2>/dev/null || true)" = true ] &&
-				[ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.dns.running' 2>/dev/null || true)" = true ] &&
-				[ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.dns_selector.running' 2>/dev/null || true)" = true ] &&
+			if ucode "$lib/update.uc" trial "$version" 2>/dev/null &&
 				grep -qE ':[Ff]21[Ee][[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null &&
 				grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
 				success=1

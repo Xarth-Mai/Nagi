@@ -449,6 +449,7 @@ class UpdateScheduleTest(unittest.TestCase):
             (run_dir / 'update-due').write_text(initial_due)
         (work / 'uptime').write_text('1000.00 0.00\n')
         stub = r'''
+od() { printf 'od must not be called\n' >&2; return 127; }
 grep() {
 	case "$*" in
 		*/proc/net/tcp*) return 0 ;;

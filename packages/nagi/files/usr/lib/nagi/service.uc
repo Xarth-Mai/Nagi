@@ -2,6 +2,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import { addrinfo, SOCK_STREAM } from 'socket';
 import { cursor } from 'uci';
 import {
 	run, baseRules, currentRules, proxyPort, socksPort, dnsPort, selectDnsPort, directDnsPort, foreignDnsPort, ip, within, require,
@@ -263,10 +264,14 @@ function networkState(includeRoutes) {
 }
 
 function resolveHost(host) {
-	const file = fs.popen('/usr/bin/resolveip -t 4 ' + host + ' 2>/dev/null');
-	const result = file?.read('all') ?? '';
-	const rc = file?.close();
-	const resolved = rc == 0 ? filter(map(split(result, '\n'), ip), (a) => a) : [];
+	const seen = {}, resolved = [];
+	for (let entry in addrinfo(host, null, { socktype: SOCK_STREAM }) ?? []) {
+		const address = ip(entry?.addr?.address);
+		if (address && !seen[address]) {
+			seen[address] = true;
+			push(resolved, address);
+		}
+	}
 	require(length(resolved) >= 1 && length(resolved) <= 32, 'Outbound bootstrap DNS did not resolve', EX_TRANSIENT_DNS);
 	return resolved;
 }

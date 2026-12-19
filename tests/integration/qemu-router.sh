@@ -310,17 +310,13 @@ set nagi.main.ipv6=0
 commit nagi
 UCI
 /etc/init.d/nagi start
+wait_listeners
 test "$(jsonfilter -i /var/run/nagi/meta.json -e '@.udp')" = false
 ! grep -q '^udp:' /var/run/nagi/core.yaml
-health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
-kill -STOP "$health_pid"
-nft flush set inet nagi proxy_lease
-nft add element inet nagi proxy_lease '{ "nagil" timeout 45s }'
 check tcp 200.30.1.4 200.30.1.2 '' 8082
 if limited ip netns exec client ucode /nagi/socket-fixture.uc client tcp 200.30.1.4 80; then exit 1; fi
 if limited ip netns exec client ucode /nagi/socket-fixture.uc client udp 200.30.1.4 53; then exit 1; fi
 check udp 2001:470:4444::2 2001:db8:4444::2 '' 443
-kill -CONT "$health_pid"
 /etc/init.d/nagi stop
 uci batch <<'UCI'
 set nagi.rules.tcp_proxy_mode=common

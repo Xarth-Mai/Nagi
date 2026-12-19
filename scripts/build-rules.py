@@ -25,6 +25,24 @@ def rule_version(value):
     return value
 
 
+def next_version(today, previous=""):
+    today = rule_version(today)
+    if len(today) != 10:
+        raise ValueError("Base date must be yyyy.mm.dd")
+    if not previous:
+        return today
+    previous = rule_version(previous)
+    if today > previous[:10]:
+        return today
+    if today < previous[:10]:
+        raise ValueError("Current date is older than previous rule release version")
+    if len(previous) == 10:
+        return today + "a"
+    if previous[-1] < "z":
+        return today + chr(ord(previous[-1]) + 1)
+    raise ValueError("Exhausted daily rule release revisions")
+
+
 def domain(value):
     value = value.rstrip(".").encode("idna").decode("ascii").lower()
     labels = value.split(".")
@@ -65,9 +83,9 @@ def source_bytes(name, record, local):
     return raw
 
 
-def build(output, local):
-    release_version = rule_version((ROOT / "rules/version").read_text().strip())
-    sources = json.loads((ROOT / "rules/sources.json").read_bytes())
+def build(output, local=None, sources_path=None, version=None):
+    release_version = rule_version(version or (ROOT / "rules/version").read_text().strip())
+    sources = json.loads((sources_path or (ROOT / "rules/sources.json")).read_bytes())
     inputs = {name: source_bytes(name, record, local) for name, record in sources.items()}
     domestic = set()
     for line in lines(inputs["cn-domain"]):
@@ -121,5 +139,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--source-dir", type=Path, help="Use cached, hash-verified source files")
+    parser.add_argument("--sources", type=Path, help="Override rules/sources.json")
+    parser.add_argument("--version", help="Override rules/version")
     args = parser.parse_args()
-    build(args.output, args.source_dir)
+    build(args.output, args.source_dir, args.sources, args.version)

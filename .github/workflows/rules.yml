@@ -72,11 +72,80 @@ jobs:
           git -C "$RUNNER_TEMP/usign" checkout --detach c4c72b1b07945ee192361dc751291a7c98d6adcd
           cmake -S "$RUNNER_TEMP/usign" -B "$RUNNER_TEMP/usign-build" -DCMAKE_POLICY_VERSION_MINIMUM=3.10
           cmake --build "$RUNNER_TEMP/usign-build"
-      - name: Verify the signed update manifest
+      - name: Build and sign latest upstream rules
+        id: auto_sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNING_KEY: ${{ secrets.NAGI_RULES_SIGNING_KEY }}
         run: |
-          cp rules/official/manifest.sig release/manifest.sig
+          if [[ -z "$SIGNING_KEY" ]]; then
+            cp rules/official/manifest.sig release/manifest.sig
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key=$(mktemp "$RUNNER_TEMP/rules-key.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          chmod 600 "$key"
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+
+          prev_dir=$(mktemp -d "$RUNNER_TEMP/prev.XXXXXX")
+          prev_version=''
+          if gh release download rules --pattern manifest.json --dir "$prev_dir" 2>/dev/null; then
+            prev_version=$(jq -r '.release_version // empty' "$prev_dir/manifest.json")
+          fi
+
+          cn_rev=$(gh api repos/felixonmars/dnsmasq-china-list/commits/master --jq .sha)
+          ip_rev=$(gh api repos/gaoyifan/china-operator-ip/commits/ip-lists --jq .sha)
+          src_dir=$(mktemp -d "$RUNNER_TEMP/sources.XXXXXX")
+          cand_dir=$(mktemp -d "$RUNNER_TEMP/candidate.XXXXXX")
+          python3 - "$cn_rev" "$ip_rev" "$src_dir" "$prev_version" "$cand_dir" <<'PY'
+          import datetime, hashlib, importlib.util, json, pathlib, sys, urllib.request
+
+          cn_rev, ip_rev, src_dir, prev_ver, cand_dir = sys.argv[1:]
+          spec = importlib.util.spec_from_file_location("build_rules", "scripts/build-rules.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          revs = {
+              "felixonmars/dnsmasq-china-list": cn_rev,
+              "gaoyifan/china-operator-ip": ip_rev,
+          }
+          sources = json.loads(pathlib.Path("rules/sources.json").read_bytes())
+          src_path = pathlib.Path(src_dir)
+          for name, rec in sources.items():
+              rec["revision"] = revs[rec["repository"]]
+              url = f"https://raw.githubusercontent.com/{rec['repository']}/{rec['revision']}/{rec['path']}"
+              with urllib.request.urlopen(url, timeout=60) as resp:
+                  raw = resp.read(mod.LIMIT + 1)
+              if len(raw) > mod.LIMIT:
+                  raise ValueError(f"Source exceeds size limit: {name}")
+              rec["sha256"] = hashlib.sha256(raw).hexdigest()
+              (src_path / name).write_bytes(raw)
+          sources_file = src_path / "sources.json"
+          sources_file.write_text(json.dumps(sources, indent=2) + "\n")
+
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y.%m.%d")
+          version = mod.next_version(today, prev_ver)
+          mod.build(pathlib.Path(cand_dir), local=src_path, sources_path=sources_file, version=version)
+          PY
+          if [[ -f "$prev_dir/manifest.json" ]] && \
+             cmp -s <(jq -S '.files' "$prev_dir/manifest.json") <(jq -S '.files' "$cand_dir/manifest.json"); then
+            echo 'Rules already match the latest published release.'
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rm -rf release
+          mv "$cand_dir" release
+          "$RUNNER_TEMP/usign-build/usign" -S -s "$key" -m release/manifest.json -x release/manifest.sig
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+      - name: Verify the signed update manifest
+        if: steps.auto_sign.outputs.changed == 'true'
+        run: |
           "$RUNNER_TEMP/usign-build/usign" -V -q -p rules/official/rules.pub -m release/manifest.json -x release/manifest.sig
       - name: Publish the signed rules
+        if: steps.auto_sign.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

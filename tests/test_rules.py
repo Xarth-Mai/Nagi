@@ -35,3 +35,13 @@ class RuleSyntaxTest(unittest.TestCase):
             rules.compact_suffixes({"a.example.com", "example.com", "notexample.com"}),
             ["example.com", "notexample.com"],
         )
+
+    def test_next_version_advances_date_and_same_day_suffix(self):
+        self.assertEqual(rules.next_version("2026.12.20", ""), "2026.12.20")
+        self.assertEqual(rules.next_version("2026.12.20", "2026.11.29"), "2026.12.20")
+        self.assertEqual(rules.next_version("2026.12.20", "2026.12.20"), "2026.12.20a")
+        self.assertEqual(rules.next_version("2026.12.20", "2026.12.20a"), "2026.12.20b")
+        with self.assertRaises(ValueError):
+            rules.next_version("2026.12.19", "2026.12.20")
+        with self.assertRaises(ValueError):
+            rules.next_version("2026.12.20", "2026.12.20z")

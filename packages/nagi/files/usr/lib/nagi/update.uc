@@ -3,6 +3,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
+import { connect } from 'ubus';
 import { domain, ip, require, readCommand, ruleSource, validRuleManifest, run, socksAuthority, validSocksCredentials } from './config.uc';
 
 const uci = cursor();
@@ -10,6 +11,19 @@ const cfg = uci.get_all('nagi', 'rules') ?? {};
 const names = ['cn-domain', 'cn-ipv4', 'cn-ipv6', 'direct', 'proxy', 'ads', 'privacy', 'allow',
 	'cn-domain-license', 'cn-ip-license'];
 try {
+	if (ARGV[0] == 'trial') {
+		const meta = json(fs.readfile(run + '/meta.json') ?? '{}') ?? {};
+		if (meta.rules != ARGV[1])
+			exit(1);
+		const rpc = connect();
+		const list = rpc?.call('service', 'list', { name: 'nagi' });
+		rpc?.disconnect();
+		const instances = list?.nagi?.instances ?? {};
+		for (let name in ['outbound', 'dns', 'dns_selector'])
+			if (!instances[name]?.running)
+				exit(1);
+		exit(0);
+	}
 	if (ARGV[0] == 'proxy') {
 		const main = uci.get_all('nagi', 'main') ?? {};
 		if (main.outbound == 'ss' && fs.access(run + '/generation') && fs.access(run + '/core.json')) {

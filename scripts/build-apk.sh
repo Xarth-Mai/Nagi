@@ -42,8 +42,8 @@ cd "$sdk"
 # then compile only Nagi's packages. The firmware supplies the dependencies at install time.
 if [ ! -f .nagi-feeds-ready ]; then
 	./scripts/feeds update base packages luci
-	./scripts/feeds install dnsmasq-full smartdns firewall4 ip-full resolveip curl ca-bundle flock \
-		ucode-mod-uci ucode-mod-fs ucode-mod-ubus ucode-mod-socket ucode-mod-uloop jsonfilter usign luci-base kmod-nft-tproxy
+	./scripts/feeds install dnsmasq smartdns firewall4 ip-full curl ca-bundle \
+		ucode-mod-uci ucode-mod-fs ucode-mod-ubus ucode-mod-socket ucode-mod-uloop usign luci-base kmod-nft-tproxy
 	touch .nagi-feeds-ready
 fi
 mkdir -p package/nagi-local

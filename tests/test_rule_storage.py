@@ -59,6 +59,7 @@ ucode() {
     case "$2" in
         source) printf 'https://fixture.invalid/rules %s/key\n' "$FIXTURE" ;;
         verify) printf 'bbbbbbbbbbbbbbbb\n' ;;
+        trial) [ "$FAIL_AT" != trial_crash ]; return $? ;;
     esac
 }
 curl() {
@@ -69,14 +70,6 @@ usign() { :; }
 uci() { printf '1\n'; }
 logger() { :; }
 sync() { [ "$FAIL_AT" != sync ]; }
-jsonfilter() {
-    if [ "$1" = -i ]; then
-        printf 'bbbbbbbbbbbbbbbb\n'
-    else
-        [ "$FAIL_AT" != trial_crash ] && printf 'true\n' || printf 'false\n'
-    fi
-}
-ubus() { printf '{}\n'; }
 sleep() { :; }
 grep() {
     case "$*" in
@@ -143,6 +136,7 @@ ucode() {
         proxy) printf 'proxy = "socks5h://127.0.0.1:61983"\n' ;;
         list) printf 'direct.txt 10\n' ;;
         verify) printf 'bbbbbbbbbbbbbbbb\n' ;;
+        trial) [ "$3" = bbbbbbbbbbbbbbbb ]; return $? ;;
     esac
 }
 curl() {
@@ -162,14 +156,6 @@ usign() { :; }
 uci() { printf '1\n'; }
 logger() { :; }
 sync() { :; }
-jsonfilter() {
-    if [ "$1" = -i ]; then
-        printf 'bbbbbbbbbbbbbbbb\n'
-    else
-        printf 'true\n'
-    fi
-}
-ubus() { printf '{}\n'; }
 sleep() { :; }
 grep() {
     case "$*" in

@@ -13,7 +13,7 @@ define Package/nagi
   CATEGORY:=Network
   TITLE:=Nagi transparent routing control plane
   PKGARCH:=all
-  DEPENDS:=+nagi-rules +dnsmasq-full +smartdns +firewall4 +kmod-nft-tproxy +ip-full +resolveip +curl +ca-bundle +flock +ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-uci +ucode-mod-ubus +jsonfilter +usign
+  DEPENDS:=+nagi-rules +dnsmasq +smartdns +firewall4 +kmod-nft-tproxy +ip-full +curl +ca-bundle +ucode +ucode-mod-fs +ucode-mod-socket +ucode-mod-uloop +ucode-mod-uci +ucode-mod-ubus +usign
 endef
 
 define Package/nagi/conffiles
