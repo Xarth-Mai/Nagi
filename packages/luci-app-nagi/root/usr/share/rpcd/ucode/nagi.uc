@@ -73,11 +73,6 @@ return {
 				return { methods: cipherMethods() };
 			}
 		},
-		rule_counts: {
-			call: function() {
-				return fs.access(run + 'generation') ? readJson(run + 'meta.json').rule_counts ?? {} : {};
-			}
-		},
 		test: {
 			args: { target: '' },
 			call: function(request) {

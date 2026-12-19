@@ -16,18 +16,22 @@ function lines(path) {
 	return filter(split(fs.readfile(path) ?? '', '\n'), length);
 }
 
-function ruleCounts(cfg, rulesPath, owners, allowed, blocked) {
+function ruleCounts(cfg, rulesPath, routing, allowed, blocked) {
 	const counts = { direct: 0, proxy: 0, ads: 0, privacy: 0, allow: 0 };
+	const owners = {};
+	for (let name in routing)
+		owners[name] = routing[name];
 	for (let name in blocked)
 		owners[name] = blocked[name];
-	for (let name in allowed)
-		if (!owners[name])
-			owners[name] = 'allow';
 	for (let key in ['direct', 'proxy'])
 		for (let range in cfg[key].ranges)
 			owners[range.cidr] = key;
 	for (let name in owners)
 		counts[owners[name]]++;
+	const allowSet = {};
+	for (let name in allowed)
+		allowSet[name] = true;
+	counts.allow = length(keys(allowSet));
 	for (let key in ['cn-domain', 'cn-ipv4', 'cn-ipv6']) {
 		const file = fs.open(rulesPath + '/' + key + '.txt', 'r');
 		if (!file)
@@ -143,15 +147,14 @@ proxy-server ${proxy} -name outbound
 		config += 'domain-rules /' + name + '/' + (routing[name] == 'direct' ? domestic : foreign) + '\n';
 
 	const allowed = [...lines(rulesPath + '/allow.txt'), ...keys(cfg.allow.domains)];
-	if (!ip(cfg.server))
-		push(allowed, cfg.server);
-	for (let name in allowed)
+	const unblocked = ip(cfg.server) ? allowed : [...allowed, cfg.server];
+	for (let name in unblocked)
 		config += 'address /' + name + '/-\n';
 	let blocked = {};
 	for (let key in ['ads', 'privacy'])
 		if (cfg[key])
 			for (let name in lines(rulesPath + '/' + key + '.txt'))
-				if (!blocked[name] && !length(filter(allowed, (parent) => within(name, parent))))
+				if (!blocked[name] && !length(filter(unblocked, (parent) => within(name, parent))))
 					blocked[name] = key;
 	for (let name in keys(blocked))
 		config += 'address /' + name + '/#\n';

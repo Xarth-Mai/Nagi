@@ -27,3 +27,32 @@ class UpgradeHookTest(unittest.TestCase):
                         **os.environ, 'PKG_UPGRADE': upgrade, 'IPKG_INSTROOT': root, 'IPKG_NO_SCRIPT': skip,
                     })
                     self.assertEqual(result, expected)
+
+    def test_uci_defaults_migrates_only_old_default_probe_url(self):
+        script = (Path(__file__).resolve().parents[1] / 'packages/nagi/files/etc/uci-defaults/90-nagi-product').read_text()
+        stub = r'''
+uci() {
+	case "$1 $2 $3" in
+		"-q get nagi.main") return 0 ;;
+		"-q get nagi.dns.domestic") return 1 ;;
+		"-q get nagi.dns.probe_url") printf '%s\n' "$OLD_PROBE" ;;
+		"set nagi.dns.probe_url="*) printf '%s\n' "$2" >>"$LOG" ;;
+	esac
+	return 0
+}
+'''
+        for old, expected in [
+            ('https://www.gstatic.com/generate_204', ['nagi.dns.probe_url=https://cp.cloudflare.com/generate_204']),
+            ('https://custom.example/204', []),
+        ]:
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as directory:
+                log = Path(directory) / 'uci.log'
+                subprocess.run(
+                    ['sh', '-s'],
+                    input=stub + '\n' + script,
+                    text=True,
+                    env={**os.environ, 'OLD_PROBE': old, 'LOG': str(log)},
+                    check=True,
+                )
+                lines = log.read_text().splitlines() if log.exists() else []
+                self.assertEqual(lines, expected)

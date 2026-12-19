@@ -90,7 +90,7 @@ cleanup() {
 	if [ "$result" != 0 ] && [ "$pending" ]; then
 		if [ -z "$trial" ]; then
 			report update_failed
-		elif /etc/init.d/nagi restart; then
+		elif /etc/init.d/nagi restart && [ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ]; then
 			prune_rules
 			report rolled_back
 		else

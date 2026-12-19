@@ -4,7 +4,7 @@
 		"read": {
 			"uci": [ "nagi" ],
 			"ubus": {
-				"nagi": [ "status", "ciphers", "logs", "rule_counts" ],
+				"nagi": [ "status", "ciphers", "logs" ],
 				"luci-rpc": [ "getHostHints" ]
 			}
 		},

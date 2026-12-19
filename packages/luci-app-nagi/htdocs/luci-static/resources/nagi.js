@@ -10,7 +10,6 @@ return baseclass.extend({
 	},
 
 	status: rpc.declare({ object: 'nagi', method: 'status', expect: { '': {} } }),
-	ruleCounts: rpc.declare({ object: 'nagi', method: 'rule_counts', expect: { '': {} } }),
 	hostHints: rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } }),
 	ciphers: rpc.declare({ object: 'nagi', method: 'ciphers', expect: { methods: [] } }),
 	test: rpc.declare({ object: 'nagi', method: 'test', params: ['target'], expect: { '': {} } }),
@@ -18,8 +17,7 @@ return baseclass.extend({
 	update: rpc.declare({ object: 'nagi', method: 'update', expect: { '': {} } }),
 
 	serviceStatus(state) {
-		return state.service_status || (state.proxy === 'active' ? 'running' :
-			!state.enabled ? 'disabled' : 'stopped');
+		return state.service_status;
 	},
 
 	statusLabel(state) {

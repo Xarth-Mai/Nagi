@@ -91,12 +91,18 @@ mv() {
 restart_nagi() {
     if [ -n "${NAGI_RULES_TRIAL:-}" ]; then
         printf 'trial\n' >>"$FIXTURE/restarts"
-        [ "$FAIL_AT" != trial ] && [ "$FAIL_AT" != restore ] || return 1
+        [ "$FAIL_AT" != trial ] && [ "$FAIL_AT" != restore ] && [ "$FAIL_AT" != restore_error ] || return 1
         printf 'running\n' >"$FIXTURE/run/lifecycle"
         return 0
     fi
     printf 'restore\n' >>"$FIXTURE/restarts"
-    [ "$FAIL_AT" != restore ]
+    if [ "$FAIL_AT" = restore_error ]; then
+        printf 'error\n' >"$FIXTURE/run/lifecycle"
+        return 0
+    fi
+    [ "$FAIL_AT" != restore ] || return 1
+    printf 'running\n' >"$FIXTURE/run/lifecycle"
+    return 0
 }
 '''
         for failure, outcome, restarts in [
@@ -105,6 +111,7 @@ restart_nagi() {
             ('trial_crash', 'rolled_back', ['trial', 'restore']),
             ('commit', 'rolled_back', ['trial', 'restore']),
             ('restore', 'rollback_failed', ['trial', 'restore']),
+            ('restore_error', 'rollback_failed', ['trial', 'restore']),
         ]:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
@@ -123,3 +130,75 @@ restart_nagi() {
                 self.assertEqual((rules / 'current').resolve(), previous)
                 self.assertEqual((run / 'update-status').read_text().strip(), outcome)
                 self.assertEqual((work / 'restarts').read_text().splitlines(), restarts)
+
+    def test_update_succeeds_with_proxy_fallback_to_direct(self):
+        script = (Path(__file__).resolve().parents[1] / 'packages/nagi/files/usr/lib/nagi/update.sh').read_text()
+        script = script.replace('root=/etc/nagi/rules', 'root="$FIXTURE/rules"', 1)
+        script = script.replace('run=/var/run/nagi', 'run="$FIXTURE/run"', 1)
+        script = script.replace('/etc/init.d/nagi restart', 'restart_nagi')
+        fixtures = r'''
+ucode() {
+    case "$2" in
+        source) printf 'https://fixture.invalid/rules %s/key\n' "$FIXTURE" ;;
+        proxy) printf 'proxy = "socks5h://127.0.0.1:61983"\n' ;;
+        list) printf 'direct.txt 10\n' ;;
+        verify) printf 'bbbbbbbbbbbbbbbb\n' ;;
+    esac
+}
+curl() {
+    local used_proxy=0 out=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --config) used_proxy=1; shift 2 ;;
+            --output) out="$2"; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    printf '%s\n' "$used_proxy" >>"$FIXTURE/curl-modes"
+    [ "$used_proxy" = 0 ] || return 7
+    printf 'candidate\n' >"$out"
+}
+usign() { :; }
+uci() { printf '1\n'; }
+logger() { :; }
+sync() { :; }
+jsonfilter() {
+    if [ "$1" = -i ]; then
+        printf 'bbbbbbbbbbbbbbbb\n'
+    else
+        printf 'true\n'
+    fi
+}
+ubus() { printf '{}\n'; }
+sleep() { :; }
+grep() {
+    case "$*" in
+        */proc/net/tcp*) return 0 ;;
+    esac
+    command grep "$@"
+}
+restart_nagi() {
+    printf 'trial\n' >>"$FIXTURE/restarts"
+    printf 'running\n' >"$FIXTURE/run/lifecycle"
+    printf '%s\n' "$NAGI_RULES_TRIAL" >"$FIXTURE/run/rules-path"
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            rules, run = work / 'rules', work / 'run'
+            previous = rules / 'aaaaaaaaaaaaaaaa'
+            previous.mkdir(parents=True)
+            (previous / 'manifest.json').write_text('previous\n')
+            (rules / 'current').symlink_to(previous.name)
+            run.mkdir()
+            (run / 'generation').touch()
+            (run / 'rules-path').write_text(str(previous) + '\n')
+            (work / 'key').write_text('fixture\n')
+            process = subprocess.run(['sh', '-s'], input=fixtures + script, text=True,
+                                     env={**os.environ, 'FIXTURE': directory})
+            self.assertEqual(process.returncode, 0)
+            self.assertEqual((rules / 'current').resolve(), rules / 'bbbbbbbbbbbbbbbb')
+            self.assertFalse(previous.exists())
+            self.assertEqual((run / 'update-status').read_text().strip(), 'updated')
+            self.assertEqual((work / 'restarts').read_text().splitlines(), ['trial'])
+            self.assertEqual((work / 'curl-modes').read_text().splitlines(), ['1', '0', '0', '0'])

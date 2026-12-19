@@ -15,6 +15,12 @@ EOF
 		;;
 esac
 
+case "$(uci -q get nagi.dns.probe_url)" in
+	'https://www.gstatic.com/generate_204')
+		uci set nagi.dns.probe_url='https://cp.cloudflare.com/generate_204' || exit 1
+		;;
+esac
+
 # Preserve an explicitly disabled legacy UDP listener on first migration.
 uci -q get nagi.rules >/dev/null || uci set nagi.rules=rules || exit 1
 udp_mode=dns
