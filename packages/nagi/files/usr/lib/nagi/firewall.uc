@@ -18,10 +18,10 @@ function set(name, kind, elements, options) {
 
 function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	const wan = map(network.wan, (name) => sprintf('%J', name));
+	const lan = map(network.lan, (name) => sprintf('%J', name));
 	let script = 'table inet nagi {\n';
 	script += set('wan', 'ifname', wan);
-	script += set('proxy_lease', 'ifname', [], 'flags timeout; timeout 30s;');
-	script += set('dns_lease', 'inet_service', [], 'flags timeout; timeout 20s;');
+	script += set('lan', 'ifname', lan);
 	for (let key in keys(cfg.ports)) {
 		const elements = map(cfg.ports[key], (r) => r[0] == r[1] ? '' + r[0] : r[0] + '-' + r[1]);
 		script += set(key, 'inet_service', elements, 'flags interval;');
@@ -34,7 +34,7 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 			continue;
 		const name = 'bypass_' + family;
 		script += set(name, kind, addresses);
-		bypass += `\t\tiifname @proxy_lease ${family} saddr @${name} return\n`;
+		bypass += `\t\tiifname @lan ${family} saddr @${name} return\n`;
 	}
 	if (length(nativeSources))
 		script += set('native_source4', 'ipv4_addr', nativeSources, 'flags interval; auto-merge;');
@@ -55,13 +55,13 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	}
 	// A link-local query must stay on its original interface even after DNAT.
 	const scoped = map(nativeDns.scoped, (server) =>
-		`\t\tmeta skuid ${nativeDns.uid} ip6 daddr ${server.address} oifname ${sprintf('%J', server.device)} meta l4proto { tcp, udp } th dport @dns_lease dnat ip6 to [${server.local}]:${dnsPort}\n`);
-	const sourceBypass = length(nativeSources) ? '\t\tiifname @proxy_lease ip saddr @native_source4 return\n' : '';
+		`\t\tmeta skuid ${nativeDns.uid} ip6 daddr ${server.address} oifname ${sprintf('%J', server.device)} meta l4proto { tcp, udp } th dport 53 dnat ip6 to [${server.local}]:${dnsPort}\n`);
+	const sourceBypass = length(nativeSources) ? '\t\tiifname @lan ip saddr @native_source4 return\n' : '';
 	// DNS NAT is confined to dnsmasq's native global port-53 traffic and new tuples.
 	script += `chain dns_output {
 		type nat hook output priority -101; policy accept;
-		meta skuid ${nativeDns.uid} ip daddr @native4 meta l4proto { tcp, udp } th dport @dns_lease redirect to :${dnsPort}
-		meta skuid ${nativeDns.uid} ip6 daddr @native6 meta l4proto { tcp, udp } th dport @dns_lease redirect to :${dnsPort}
+		meta skuid ${nativeDns.uid} ip daddr @native4 meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}
+		meta skuid ${nativeDns.uid} ip6 daddr @native6 meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}
 ${join('', scoped)}	}
 	chain shield {
 		type filter hook input priority -10; policy accept;
@@ -70,7 +70,7 @@ ${join('', scoped)}	}
 	}
 	chain capture {
 		type filter hook prerouting priority -90; policy accept;
-${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp, udp } jump eligible
+${bypass}${sourceBypass}		iifname @lan ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp, udp } jump eligible
 	}
 	chain eligible {
 		meta mark & ${mask} != 0 return
@@ -81,7 +81,7 @@ ${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status !
 	`;
 	if (!cfg.ipv6)
 		script += 'meta nfproto ipv6 return\n';
-	// Everything in this chain is leased LAN-to-WAN original traffic.
+	// Everything in this chain is eligible LAN-to-WAN original traffic.
 	for (let proto in ['tcp', 'udp'])
 		script += proto + ' dport @' + proto + '_block drop\n';
 	for (let proto in ['tcp', 'udp'])

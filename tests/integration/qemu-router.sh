@@ -225,6 +225,15 @@ check() {
 	printf '%s %s:%s peer=%s expected=%s\n' "$protocol" "$address" "$port" "$got" "$expect"
 	[ "$got" = "$expect" ]
 }
+wait_listeners() {
+	for _ in $(seq 1 20); do
+		grep -qE ':[Ff]21[Ee][[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null &&
+			grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null &&
+			return 0
+		sleep 1
+	done
+	return 1
+}
 core() {
 	mode="$1"
 	uci batch <<UCI
@@ -238,15 +247,9 @@ UCI
 	[ "$mode" != ss ] || uci set nagi.main.password=fixture-secret
 	uci commit nagi
 	/etc/init.d/nagi restart
-	sleep 2
+	wait_listeners
 	if [ -x /nagi/https-fixture ]; then
-		for count in $(seq 1 20); do
-			case "$(cat /var/run/nagi/state 2>/dev/null || true)" in
-				'healthy healthy '*) break ;;
-			esac
-			sleep 2
-		done
-		test "$(cat /var/run/nagi/state)" = 'healthy healthy none'
+		test "$(cat /var/run/nagi/lifecycle)" = running
 		ubus call nagi status
 		if [ "$mode" = ss ]; then
 			ucode /usr/lib/nagi/update.uc proxy | grep -Fx 'proxy = "socks5h://127.0.0.1:61983"'
@@ -257,17 +260,11 @@ UCI
 		ubus call nagi test '{"target":"international"}' | jsonfilter -e '@.ok' | grep -Fx true
 		# dnsmasq answers reserved .test names locally.
 		ip netns exec client nslookup -timeout=3 -retry=1 -type=A "unknown-$mode.nagi-probe.net" 172.29.1.1 | grep '200.30.1.2'
-		echo "$mode automatic DNS and proxy health: PASS"
+		echo "$mode DNS and proxy connectivity: PASS"
 	fi
 	cat /var/run/nagi/status-reason
-	test "$(cat /var/run/nagi/status-reason)" = starting
+	test "$(cat /var/run/nagi/status-reason)" = running
 	cat /proc/net/tcp6 | grep ':F21E '
-	# Ensure the generated rules use only the authorized LAN; add a one-shot test lease.
-	health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
-	[ -n "$health_pid" ]
-	kill -STOP "$health_pid"
-	nft flush set inet nagi proxy_lease
-	nft add element inet nagi proxy_lease '{ "nagil" timeout 60s }'
 	# The default proxy scope excludes 8082; UDP 443 is blocked even on an otherwise direct target.
 	check tcp 200.30.1.4 172.29.1.2 '' 8082
 	check udp 200.30.1.4 172.29.1.2 '' 8082
@@ -283,13 +280,6 @@ UCI
 	ip -4 route get 200.30.1.4 from 172.29.1.66 iif nagil | grep 'via 200.30.1.2 dev nagiw table 166'
 	ip -4 route get 200.30.1.4 from 172.29.1.77 iif nagil | grep 'via 172.30.177.2 dev nagib table 177'
 	echo 'Pinned IPv4 clients kept their own WAN routes while other clients were proxied'
-	nft flush set inet nagi proxy_lease
-	nft add element inet nagi proxy_lease '{ "nagil" timeout 1s }'
-	sleep 2
-	check udp 200.30.1.4 172.29.1.2 '' 443
-	check tcp 200.30.1.4 172.29.1.2
-	check udp 2001:470:4444::2 2001:db8:4444::2
-	kill -CONT "$health_pid"
 	/etc/init.d/nagi stop
 	! nft list table inet nagi >/dev/null 2>&1
 	! ip -4 rule show | grep -q '^11982:'
@@ -346,35 +336,8 @@ UCI
 echo 'Custom ranges, disabled effective UDP listener, IPv6 bypass: PASS'
 if [ -x /nagi/https-fixture ]; then
 	/etc/init.d/nagi start
-	for count in $(seq 1 20); do
-		[ "$(cat /var/run/nagi/state 2>/dev/null || true)" = 'healthy healthy none' ] && break
-		sleep 2
-	done
-	test "$(cat /var/run/nagi/state)" = 'healthy healthy none'
-	selector_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.dns_selector.pid')"
-	kill -STOP "$selector_pid"
-	trap 'kill -CONT "$selector_pid" 2>/dev/null || true' EXIT
-	for count in $(seq 1 20); do
-		grep -q '^degraded ' /var/run/nagi/state && break
-		sleep 2
-	done
-	grep -q '^degraded ' /var/run/nagi/state
-	ip netns exec client nslookup -timeout=3 -retry=1 -type=A selector-frozen.nagi-probe.net 172.29.1.1 | grep '200.30.1.3'
-	kill -CONT "$selector_pid"
-	trap - EXIT
-	for count in $(seq 1 20); do
-		[ "$(cat /var/run/nagi/state)" = 'healthy healthy none' ] && break
-		sleep 2
-	done
-	test "$(cat /var/run/nagi/state)" = 'healthy healthy none'
-	echo 'DNS selector stalled: native DNS recovered and Nagi resumed'
-	dns_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.dns.pid')"
-	health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
-	kill -STOP "$health_pid" "$dns_pid"
-	sleep 21
-	ip netns exec client nslookup -timeout=3 -retry=1 -type=A native.example 172.29.1.1 | grep '200.30.1.3'
-	kill -CONT "$dns_pid" "$health_pid"
-	echo 'SmartDNS and supervisor stalled: native DNS recovered'
+	wait_listeners
+	test "$(cat /var/run/nagi/lifecycle)" = running
 	mkdir -p /etc/nagi
 	usign -G -p /etc/nagi/rules.pub -s /tmp/rules-fixture.key
 	usign -S -s /tmp/rules-fixture.key -m /nagi/rules/manifest.json -x /nagi/rules/manifest.sig

@@ -166,12 +166,6 @@ function receiveQuery() {
 	if (!q || ord(data, 2) & 0xf8 || q.cls != 1)
 		return;
 
-	// Local liveness probe used by the DNS lease, independent of the proxy uplink.
-	if (q.type == 1 && q.key == '066865616c7468046e61676907696e76616c69640000010001') {
-		listener.send(substr(data, 0, 2) + hexdec('81800001000100000000') +
-			substr(data, 12, q.end - 12) + hexdec('c00c000100010000000000047f000001'), 0, peer);
-		return;
-	}
 	if (outstanding >= pendingLimit) {
 		errorReply(data, q, peer);
 		return;

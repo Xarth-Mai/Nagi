@@ -290,7 +290,7 @@ function settings(uci) {
 	const ports = portPolicy(rules);
 	const domestic = map(items(dns.domestic ?? defaultDomestic), endpoint);
 	const foreign = map(items(dns.foreign ?? defaultForeign), endpoint);
-	const probeUrl = endpoint(dns.probe_url || 'https://www.gstatic.com/generate_204');
+	const probeUrl = endpoint(dns.probe_url || 'https://cp.cloudflare.com/generate_204');
 	require(length(domestic) >= 1 && length(domestic) <= 3 && length(foreign) >= 1 && length(foreign) <= 3,
 		'Configure one to three HTTPS resolvers per group');
 	const bypass = { ether: {}, ip: {}, ip6: {} };

@@ -69,7 +69,21 @@ usign() { :; }
 uci() { printf '1\n'; }
 logger() { :; }
 sync() { [ "$FAIL_AT" != sync ]; }
-jsonfilter() { printf 'bbbbbbbbbbbbbbbb\n'; }
+jsonfilter() {
+    if [ "$1" = -i ]; then
+        printf 'bbbbbbbbbbbbbbbb\n'
+    else
+        [ "$FAIL_AT" != trial_crash ] && printf 'true\n' || printf 'false\n'
+    fi
+}
+ubus() { printf '{}\n'; }
+sleep() { :; }
+grep() {
+    case "$*" in
+        */proc/net/tcp*) [ "$FAIL_AT" != trial_crash ]; return $? ;;
+    esac
+    command grep "$@"
+}
 mv() {
     if [ "$FAIL_AT" = commit ] && [ "$1" = -Tf ]; then return 1; fi
     command mv "$@"
@@ -77,8 +91,8 @@ mv() {
 restart_nagi() {
     if [ -n "${NAGI_RULES_TRIAL:-}" ]; then
         printf 'trial\n' >>"$FIXTURE/restarts"
-        [ "$FAIL_AT" = commit ] || return 1
-        printf 'healthy healthy none\n' >"$FIXTURE/run/state"
+        [ "$FAIL_AT" != trial ] && [ "$FAIL_AT" != restore ] || return 1
+        printf 'running\n' >"$FIXTURE/run/lifecycle"
         return 0
     fi
     printf 'restore\n' >>"$FIXTURE/restarts"
@@ -88,6 +102,7 @@ restart_nagi() {
         for failure, outcome, restarts in [
             ('sync', 'update_failed', []),
             ('trial', 'rolled_back', ['trial', 'restore']),
+            ('trial_crash', 'rolled_back', ['trial', 'restore']),
             ('commit', 'rolled_back', ['trial', 'restore']),
             ('restore', 'rollback_failed', ['trial', 'restore']),
         ]:

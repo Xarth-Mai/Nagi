@@ -22,8 +22,8 @@ return view.extend({
 		const resolver = map.section(form.NamedSection, 'dns', 'dns', _('DNS'));
 		resolver.option(form.DynamicList, 'domestic', _('Domestic HTTPS resolvers'));
 		resolver.option(form.DynamicList, 'foreign', _('Foreign HTTPS resolvers'));
-		const health = resolver.option(form.Value, 'probe_url', _('Outbound health URL'));
-		health.placeholder = 'https://www.gstatic.com/generate_204';
+		const health = resolver.option(form.Value, 'probe_url', _('International test URL'));
+		health.placeholder = 'https://cp.cloudflare.com/generate_204';
 		health.description = _('HTTPS endpoint returning status 204.');
 
 		const details = E('dl', { 'class': 'nagi-runtime-details' });
@@ -31,19 +31,13 @@ return view.extend({
 		const empty = E('p', { 'class': 'nagi-runtime-empty' }, _('No recent Nagi events'));
 		function show(state, lines) {
 			const status = nagi.serviceStatus(state);
-			const active = status === 'healthy';
+			const active = status === 'running';
 			const protocols = active && (state.tcp || state.udp) ?
 				[state.tcp ? 'TCP' : '', state.udp ? 'UDP' : '', state.ipv6 ? 'IPv4 / IPv6' : 'IPv4']
 					.filter(Boolean).join(' · ') : '—';
 			let statusText = nagi.statusLabel(status);
-			if (status === 'degraded') {
-				const detail = state.proxy === 'expired' ? _('Health lease expired') :
-					state.reason && state.reason !== 'healthy' ? nagi.reason(state.reason) : '';
-				if (detail)
-					statusText += ' · ' + detail;
-			} else if (status === 'error' && state.reason) {
+			if (status === 'error' && state.reason)
 				statusText += ' · ' + nagi.reason(state.reason);
-			}
 			const values = [
 				[_('Routing'), active && (state.tcp || state.udp) ? _('Split routing') : _('Direct routing')],
 				[_('DNS'), state.dns === 'smartdns' ? 'SmartDNS' : _('Native DNS')],

@@ -43,9 +43,6 @@ msgstr "DNS"
 msgid "Connect directly to"
 msgstr "指定直连"
 
-msgid "Degraded"
-msgstr "已降级"
-
 msgid "Disabled"
 msgstr "未启用"
 
@@ -87,9 +84,6 @@ msgstr "国际 HTTPS DNS"
 
 msgid "HTTPS endpoint returning status 204."
 msgstr "返回 HTTP 204 的 HTTPS 地址。"
-
-msgid "Health lease expired"
-msgstr "健康许可已过期"
 
 msgid "IP address or hostname"
 msgstr "IP 地址或域名"
@@ -133,8 +127,8 @@ msgstr "暂无 Nagi 运行事件"
 msgid "None"
 msgstr "无加密"
 
-msgid "Outbound health URL"
-msgstr "出站健康检查地址"
+msgid "International test URL"
+msgstr "国际测试地址"
 
 msgid "Overview"
 msgstr "概览"
@@ -202,12 +196,6 @@ msgstr "直连规则"
 msgid "Proxy targets"
 msgstr "代理规则"
 
-msgid "Proxy health check failed"
-msgstr "代理健康检查失败"
-
-msgid "Transparent proxy is inactive. Traffic is using the direct connection."
-msgstr "透明代理暂未接管，当前使用直连。"
-
 msgid "Existing source or interface routing prevents transparent proxying."
 msgstr "已有源地址或接口路由规则，透明代理未接管。"
 
@@ -262,14 +250,8 @@ msgstr "服务器"
 msgid "Service status"
 msgstr "服务状态"
 
-msgid "SmartDNS health check failed"
-msgstr "DNS 健康检查失败"
-
 msgid "Split routing"
 msgstr "智能分流"
-
-msgid "Starting"
-msgstr "正在启动"
 
 msgid "Stopped"
 msgstr "已停止"

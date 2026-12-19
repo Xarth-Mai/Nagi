@@ -9,6 +9,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 INIT_SCRIPT = (REPO / 'packages/nagi/files/etc/init.d/nagi').read_text()
 WAIT_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/network-wait.sh').read_text()
+UPDATE_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/update.sh').read_text()
 
 
 def _init_body():
@@ -155,7 +156,6 @@ ucode() {
 				printf 'secret-curl\n' >"$RUN/curl.conf"
 				printf 'smartdns\n' >"$RUN/smartdns.conf"
 				printf 'table inet nagi {}\n' >"$RUN/firewall.nft"
-				printf '"br-lan"' >"$RUN/lan.nft"
 				printf '/usr/share/nagi/rules\n' >"$RUN/rules-path"
 				printf '{"outbound":"%s"}\n' "$out" >"$RUN/meta.json"
 				cat "$FIXTURE/fingerprint" >"$RUN/net-fingerprint" 2>/dev/null || printf '{"wan":["eth0"]}\n' >"$RUN/net-fingerprint"
@@ -221,16 +221,16 @@ class LifecycleInitTest(unittest.TestCase):
 
     def test_normal_boot_registers_runtime_instances_and_triggers(self):
         self.run_init('start')
-        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
-        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'starting')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'running')
+        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'running')
         self.assertTrue((self.run_dir / 'generation').is_file())
         self.assertTrue((self.run_dir / 'active').is_file())
         self.assertFalse((self.run_dir / 'wait-token').exists())
         procd = self.read_lines('procd.log')
-        self.assertIn('service:close:outbound dns dns_selector health', procd)
+        self.assertIn('service:close:outbound dns dns_selector updater', procd)
         self.assertTrue(any('trigger:raw:interface.* 3000 /etc/init.d/nagi reload interface' in line for line in procd))
         self.assertTrue(any('trigger:raw:nagi.network_ready 500 /etc/init.d/nagi recover' in line for line in procd))
-        self.assertEqual(self.read_lines('syslog.log'), ['Service: starting'])
+        self.assertEqual(self.read_lines('syslog.log'), ['Service: running'])
 
     def test_transient_network_enters_wait_and_deduplicates_events(self):
         (self.work / 'prepare.rc').write_text('10\n')
@@ -273,14 +273,14 @@ class LifecycleInitTest(unittest.TestCase):
         (self.work / 'prepare.rc').write_text('0\n')
         (self.work / 'procd.log').unlink()
         self.run_init('recover')
-        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'running')
         self.assertTrue((self.run_dir / 'generation').is_file())
         self.assertFalse((self.run_dir / 'wait-token').exists())
         self.assertFalse((self.run_dir / 'wait-since').exists())
-        self.assertIn('service:close:outbound dns dns_selector health', self.read_lines('procd.log'))
+        self.assertIn('service:close:outbound dns dns_selector updater', self.read_lines('procd.log'))
         self.assertEqual(
             self.read_lines('syslog.log'),
-            ['Service: waiting for network (WAN device is not ready)', 'Service: network ready, starting'],
+            ['Service: waiting for network (WAN device is not ready)', 'Service: network ready, running'],
         )
 
     def test_stop_while_waiting_blocks_queued_recover_and_reloads(self):
@@ -440,22 +440,85 @@ sleep() {
                 self.assertEqual(events, ['check:10', expected_sleep])
 
 
+class UpdateScheduleTest(unittest.TestCase):
+    def _run_schedule(self, work, token, initial_due=None):
+        run_dir = work / 'run'
+        run_dir.mkdir(exist_ok=True)
+        (run_dir / 'generation').write_text('tok123\n')
+        if initial_due is not None:
+            (run_dir / 'update-due').write_text(initial_due)
+        (work / 'uptime').write_text('1000.00 0.00\n')
+        stub = r'''
+grep() {
+	case "$*" in
+		*/proc/net/tcp*) return 0 ;;
+	esac
+	command grep "$@"
+}
+pidof() { printf '4242\n'; }
+kill() { printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"; }
+uci() {
+	case "$*" in
+		*auto_update*) printf '1\n' ;;
+		*update_url*) printf 'https://fixture.invalid/rules\n' ;;
+	esac
+}
+sleep() {
+	if [ -f "$FIXTURE/once" ]; then
+		rm -f "$RUN/generation"
+	else
+		: >"$FIXTURE/once"
+		printf '100000.00 0.00\n' >"$FIXTURE/uptime"
+	fi
+}
+'''
+        body = '\n'.join(UPDATE_SCRIPT.splitlines()[1:])
+        body = body.replace('run=/var/run/nagi', f'run={run_dir}', 1)
+        body = body.replace('lib=/usr/lib/nagi', f'lib={work}', 1)
+        body = body.replace('</proc/uptime', '<"$FIXTURE/uptime"', 1)
+        body = body.replace('"$lib/update.sh" automatic </dev/null >/dev/null 2>&1 &', 'printf "automatic\\n" >"$FIXTURE/called" &', 1)
+        body = body.replace('\texit 0\n', '\twait\n\texit 0\n', 1)
+        subprocess.run(
+            ['sh', '-s', '--', 'schedule', token],
+            input=stub + f'\nRUN={run_dir}\n' + body,
+            text=True,
+            env={**os.environ, 'FIXTURE': str(work)},
+            check=True,
+        )
+        return run_dir
+
+    def test_schedule_recovers_from_empty_due_and_triggers_automatic_update(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            run_dir = self._run_schedule(work, 'tok123', initial_due='\n')
+            self.assertEqual((work / 'kills').read_text().strip(), '-HUP 4242')
+            self.assertEqual((work / 'called').read_text().strip(), 'automatic')
+            self.assertGreater(int((run_dir / 'update-due').read_text().strip()), 100000)
+            self.assertFalse((run_dir / 'update-due.new').exists())
+
+    def test_schedule_exits_immediately_on_mismatched_token(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            run_dir = self._run_schedule(work, 'stale')
+            self.assertFalse((work / 'kills').exists())
+            self.assertFalse((work / 'called').exists())
+            self.assertFalse((run_dir / 'update-due').exists())
+
+
 class LuciStatusAndLogContractTest(unittest.TestCase):
     def test_rpcd_log_filter_includes_service_lifecycle_events(self):
         rpcd = (REPO / 'packages/luci-app-nagi/root/usr/share/rpcd/ucode/nagi.uc').read_text()
-        self.assertIn("nagi: (Health:|Rule update:|Service:)", rpcd)
-        for status in ('disabled', 'stopped', 'waiting_network', 'starting', 'healthy', 'degraded', 'error'):
+        self.assertIn("nagi: (Rule update:|Service:)", rpcd)
+        for status in ('disabled', 'stopped', 'waiting_network', 'running', 'error'):
             self.assertIn(f"'{status}'", rpcd)
 
-    def test_chinese_translations_cover_all_seven_service_statuses(self):
+    def test_chinese_translations_cover_all_five_service_statuses(self):
         po = (REPO / 'packages/luci-app-nagi/po/zh_Hans/nagi.po').read_text()
         expected = {
             'Disabled': '未启用',
             'Stopped': '已停止',
             'Waiting for network': '等待网络就绪',
-            'Starting': '正在启动',
             'Running': '正常运行',
-            'Degraded': '已降级',
             'Initialization failed': '初始化失败',
         }
         for msgid, msgstr in expected.items():

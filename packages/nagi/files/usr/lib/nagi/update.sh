@@ -9,6 +9,41 @@ lib=/usr/lib/nagi
 stage= incoming= pending= trial=
 mkdir -p "$run"
 chmod 700 "$run"
+if [ "${1:-}" = schedule ]; then
+	token="${2:-}"
+	[ -n "$token" ] || exit 0
+	# Wait for SmartDNS to listen before dropping dnsmasq's cache.
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		[ "$(cat "$run/generation" 2>/dev/null || true)" = "$token" ] || exit 0
+		if grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+			for pid in $(pidof dnsmasq 2>/dev/null || true); do
+				kill -HUP "$pid" 2>/dev/null || true
+			done
+			break
+		fi
+		sleep 1
+	done
+	while [ "$(cat "$run/generation" 2>/dev/null || true)" = "$token" ]; do
+		if [ "$(uci -q get nagi.rules.auto_update || true)" != 0 ] &&
+			{ [ -s /usr/share/nagi/official-rules/url ] || [ -n "$(uci -q get nagi.rules.update_url || true)" ]; }; then
+			read -r uptime _ </proc/uptime
+			uptime="${uptime%%.*}"
+			due="$(cat "$run/update-due" 2>/dev/null || echo 0)"
+			case "$due" in ''|*[!0-9]*) due=0 ;; esac
+			random="$(od -An -N2 -tu2 /dev/urandom)"
+			if [ "$due" -eq 0 ]; then
+				printf '%s\n' "$((uptime + 900 + random % 3600))" >"$run/update-due.new" &&
+					mv -f "$run/update-due.new" "$run/update-due"
+			elif [ "$uptime" -ge "$due" ]; then
+				printf '%s\n' "$((uptime + 604800 + random % 43200))" >"$run/update-due.new" &&
+					mv -f "$run/update-due.new" "$run/update-due"
+				"$lib/update.sh" automatic </dev/null >/dev/null 2>&1 &
+			fi
+		fi
+		sleep 360
+	done
+	exit 0
+fi
 exec 8>"$run/update.lock"
 flock -n 8 || exit 0
 
@@ -125,18 +160,21 @@ if [ -f "$run/generation" ] && [ "$(uci -q get nagi.main.enabled || true)" = 1 ]
 	# Keep the persistent pointer on the last good version during the runtime trial.
 	trial=1
 	success=0
-	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart; then
-		for seconds in 1 2 3 4 5 6 7 8; do
-			case "$(cat "$run/state" 2>/dev/null || true)" in
-				'healthy '*)
-					if [ "$(jsonfilter -i "$run/meta.json" -e '@.rules')" = "$version" ]; then
-						success=1
-						break
-					fi
-					;;
-			esac
-			[ "$(cat "$run/status-reason" 2>/dev/null || true)" = starting ] || break
-			sleep 4
+	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart &&
+		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ] &&
+		[ "$(jsonfilter -i "$run/meta.json" -e '@.rules')" = "$version" ]; then
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			sleep 1
+			[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ] || break
+			status="$(ubus call service list '{"name":"nagi"}' 2>/dev/null || true)"
+			if [ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.outbound.running' 2>/dev/null || true)" = true ] &&
+				[ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.dns.running' 2>/dev/null || true)" = true ] &&
+				[ "$(printf '%s\n' "$status" | jsonfilter -e '@.nagi.instances.dns_selector.running' 2>/dev/null || true)" = true ] &&
+				grep -qE ':[Ff]21[Ee][[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null &&
+				grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+				success=1
+				break
+			fi
 		done
 	fi
 	[ "$success" = 1 ] || exit 1

@@ -42,9 +42,9 @@ clear_wait() {
 }
 
 clean_runtime() {
-	rm -f "$RUN/meta.json" "$RUN/state" "$RUN/core.json" "$RUN/core.yaml" \
+	rm -f "$RUN/meta.json" "$RUN/core.json" "$RUN/core.yaml" \
 		"$RUN/curl.conf" "$RUN/smartdns.conf" "$RUN/firewall.nft" \
-		"$RUN/lan.nft" "$RUN/rules-path" "$RUN/net-fingerprint"
+		"$RUN/rules-path" "$RUN/net-fingerprint"
 }
 
 enter_wait() {
@@ -153,9 +153,9 @@ setup() {
 	clear_wait
 	: > "$RUN/active"
 	if [ "$was_waiting" = 1 ]; then
-		set_lifecycle starting starting "network ready, starting"
+		set_lifecycle running running "network ready, running"
 	else
-		set_lifecycle starting starting "starting"
+		set_lifecycle running running "running"
 	fi
 
 	procd_open_instance outbound
@@ -177,8 +177,8 @@ setup() {
 	procd_set_param respawn 60 5 5
 	procd_close_instance
 
-	procd_open_instance health
-	procd_set_param command "$LIB/health.sh" "${token##*.}"
+	procd_open_instance updater
+	procd_set_param command "$LIB/update.sh" schedule "${token##*.}"
 	procd_set_param respawn 60 5 5
 	procd_close_instance
 }

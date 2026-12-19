@@ -10,7 +10,7 @@ config main 'main'
 	list lan_interfaces 'lan'
 
 config dns 'dns'
-	option probe_url 'https://www.gstatic.com/generate_204'
+	option probe_url 'https://cp.cloudflare.com/generate_204'
 	list domestic 'https://doh.pub/dns-query'
 	list domestic 'https://dns.alidns.com/dns-query'
 	list foreign 'https://1.1.1.1/dns-query'

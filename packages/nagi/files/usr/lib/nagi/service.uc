@@ -155,9 +155,6 @@ proxy-server ${proxy} -name outbound
 					blocked[name] = key;
 	for (let name in keys(blocked))
 		config += 'address /' + name + '/#\n';
-	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
-	config += 'domain-rules /www.baidu.com/ -no-cache\n';
-	config += 'domain-rules /www.gstatic.com/ -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
 	return ruleCounts(cfg, rulesPath, routing, allowed, blocked);
 }
@@ -294,7 +291,6 @@ function prepare() {
 	const rule_counts = dnsConfig(cfg, native, server, rulesPath);
 	fs.writefile(run + '/firewall.nft', firewall(cfg, devices, native, rulesPath, resolved, nativeSources));
 	fs.writefile(run + '/rules-path', rulesPath + '\n');
-	fs.writefile(run + '/lan.nft', join(', ', map(devices.lan, (name) => sprintf('%J', name))));
 	fs.writefile(run + '/net-fingerprint', networkFingerprint(devices, native, nativeSources));
 	fs.writefile(run + '/meta.json', sprintf('%J', {
 		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, tcp: cfg.tcp, udp: cfg.udp, ipv6: cfg.ipv6

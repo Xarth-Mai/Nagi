@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 case "$1" in
-	domestic) set -- --noproxy '*' --url 'https://connect.rom.miui.com/generate_204' ;;
+	domestic) set -- --noproxy '*' --url 'https://wifi.vivo.com.cn/generate_204' ;;
 	international)
 		config=/var/run/nagi/curl.conf
 		[ -s "$config" ] || exit 1

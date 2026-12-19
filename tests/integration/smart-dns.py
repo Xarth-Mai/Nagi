@@ -151,7 +151,6 @@ server 127.0.0.1:{DIRECT} -group direct -exclude-default-group
 server 127.0.0.1:{REMOTE} -group foreign -exclude-default-group
 nameserver /direct.test/direct
 nameserver /proxy.test/foreign
-domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache
 address /blocked.test/#
 speed-check-mode none
 dualstack-ip-selection no
@@ -164,7 +163,6 @@ log-file /dev/null
             processes.append(subprocess.Popen(binary("usr/sbin/smartdns", "-f", "-p", "-", "-c", conf)))
             time.sleep(0.25)
             assert all(p.poll() is None for p in processes)
-            assert ask("health.nagi.invalid")[:2] == (0, {"127.0.0.1"})
             for name, kind, tcp, expected in (
                 ("direct.test", 1, False, "203.0.113.9"),
                 ("proxy.test", 1, False, "223.5.5.4"),

@@ -13,10 +13,6 @@ function output(command) {
 	return file?.close() == 0 ? data : '';
 }
 
-function lease(name) {
-	return !!match(output('/usr/sbin/nft list set inet nagi ' + name), /elements\s*=\s*\{[^}]+\}/);
-}
-
 function readJson(path) {
 	try {
 		return json(fs.readfile(path) ?? '{}') ?? {};
@@ -35,22 +31,14 @@ return {
 				const hasGen = !!fs.access(run + 'generation');
 				const hasWait = !!fs.access(run + 'wait-token');
 				const meta = hasGen ? readJson(run + 'meta.json') : {};
-				const parts = hasGen ? split(trim(fs.readfile(run + 'state') ?? ''), ' ') : [];
-				const dns = lease('dns_lease'), proxy = dns && lease('proxy_lease');
 				const lifecycle = trim(fs.readfile(run + 'lifecycle') ?? '');
 				const reason = trim(fs.readfile(run + 'status-reason') ?? 'stopped');
-				const proxyState = proxy ? 'active' : (parts[1] == 'healthy' ? 'expired' : parts[1] || 'inactive');
 				let serviceStatus;
 				if (!enabled || lifecycle == 'disabled')
 					serviceStatus = 'disabled';
-				else if (hasGen) {
-					if (proxy)
-						serviceStatus = 'healthy';
-					else if (parts[0] == 'degraded' || parts[1] == 'degraded' || proxyState == 'expired')
-						serviceStatus = 'degraded';
-					else
-						serviceStatus = 'starting';
-				} else if (hasWait && lifecycle == 'waiting_network')
+				else if (hasGen)
+					serviceStatus = 'running';
+				else if (hasWait && lifecycle == 'waiting_network')
 					serviceStatus = 'waiting_network';
 				else if (lifecycle == 'error')
 					serviceStatus = 'error';
@@ -63,17 +51,16 @@ return {
 				return {
 					enabled,
 					service_status: serviceStatus,
-					dns: dns ? 'smartdns' : 'native',
-					dns_health: parts[0] || '',
-					proxy: proxyState,
-					reason: parts[2] && parts[2] != 'none' ? parts[2] : proxy ? 'healthy' : reason,
+					dns: hasGen ? 'smartdns' : 'native',
+					proxy: hasGen ? 'active' : 'inactive',
+					reason: hasGen ? 'running' : reason,
 					rules: meta.rules_release ?? meta.rules ?? installed.release_version ?? installed.version,
 					rule_counts: meta.rule_counts ?? {},
 					rule_source: source.url && fs.access(source.key) ? 'configured' : 'builtin',
 					outbound: meta.outbound ?? '',
-					tcp: proxy && meta.tcp == true,
-					udp: proxy && meta.udp == true,
-					ipv6: proxy && meta.ipv6 == true,
+					tcp: hasGen && meta.tcp == true,
+					udp: hasGen && meta.udp == true,
+					ipv6: hasGen && meta.ipv6 == true,
 					ss: !!fs.access('/usr/bin/sslocal', 'x'),
 					socks5: !!fs.access('/usr/bin/hev-socks5-tproxy', 'x'),
 					update: trim(fs.readfile(updatePath) ?? ''),
@@ -103,7 +90,7 @@ return {
 		},
 		logs: {
 			call: function() {
-				const lines = split(output("/sbin/logread -e 'nagi: (Health:|Rule update:|Service:)' -l 30"), '\n');
+				const lines = split(output("/sbin/logread -e 'nagi: (Rule update:|Service:)' -l 30"), '\n');
 				return { lines: filter(lines, length) };
 			}
 		},

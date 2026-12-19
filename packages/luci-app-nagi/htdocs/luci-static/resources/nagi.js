@@ -18,9 +18,8 @@ return baseclass.extend({
 	update: rpc.declare({ object: 'nagi', method: 'update', expect: { '': {} } }),
 
 	serviceStatus(state) {
-		return state.service_status || (state.proxy === 'active' ? 'healthy' :
-			!state.enabled ? 'disabled' :
-			state.proxy === 'starting' || state.reason === 'starting' ? 'starting' : 'degraded');
+		return state.service_status || (state.proxy === 'active' ? 'running' :
+			!state.enabled ? 'disabled' : 'stopped');
 	},
 
 	statusLabel(state) {
@@ -28,23 +27,13 @@ return baseclass.extend({
 			disabled: _('Disabled'),
 			stopped: _('Stopped'),
 			waiting_network: _('Waiting for network'),
-			starting: _('Starting'),
-			healthy: _('Running'),
-			degraded: _('Degraded'),
+			running: _('Running'),
 			error: _('Initialization failed')
 		})[state] || _('Unavailable');
 	},
 
 	reason(value) {
 		return ({
-			stopped: _('Stopped'),
-			healthy: _('Running'),
-			disabled: _('Disabled'),
-			waiting_network: _('Waiting for network'),
-			starting: _('Starting'),
-			firewall: _('The active firewall cannot be proxied safely'),
-			dns_probe: _('SmartDNS health check failed'),
-			proxy_probe: _('Proxy health check failed'),
 			'WAN device is not ready': _('Waiting for WAN interface to become ready.'),
 			'LAN device is not ready': _('Waiting for LAN interface to become ready.'),
 			'Network service is not ready': _('Waiting for the network service to become ready.'),
