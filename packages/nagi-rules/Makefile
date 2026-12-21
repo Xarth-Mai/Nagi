@@ -21,10 +21,10 @@ endef
 define Package/nagi-rules/install
 	$(INSTALL_DIR) $(1)/usr/share/nagi/rules $(1)/usr/share/nagi/rules/LICENSES
 	$(INSTALL_DATA) ./data/china-ip.txt ./data/direct-list.txt ./data/proxy-list.txt ./data/block-list.txt ./data/manifest.json $(1)/usr/share/nagi/rules/
-	for file in ./data/license-*.txt; do \
-		name="$${file##*/license-}"; \
-		$(INSTALL_DATA) "$$file" "$(1)/usr/share/nagi/rules/LICENSES/$$name"; \
-	done
+	$(INSTALL_DATA) ./data/license-china-ip.txt $(1)/usr/share/nagi/rules/LICENSES/china-ip.txt
+	$(INSTALL_DATA) ./data/license-ruleset-geodata.txt $(1)/usr/share/nagi/rules/LICENSES/ruleset-geodata.txt
+	$(INSTALL_DATA) ./data/license-gfwlist.txt $(1)/usr/share/nagi/rules/LICENSES/gfwlist.txt
+	$(INSTALL_DATA) ./data/license-hagezi.txt $(1)/usr/share/nagi/rules/LICENSES/hagezi.txt
 	if [ -d ./data/official ]; then \
 		$(INSTALL_DIR) $(1)/usr/share/nagi/official-rules; \
 		$(INSTALL_DATA) ./data/official/url ./data/official/rules.pub $(1)/usr/share/nagi/official-rules/; \
