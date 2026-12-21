@@ -36,6 +36,16 @@ for entry in tcp_proxy_mode:common udp_proxy_mode:"$udp_mode" tcp_block_mode:non
 	fi
 done
 uci -q delete nagi.main.udp
+if ! uci -q get nagi.rules.adblock >/dev/null; then
+	adblock=1
+	if [ "$(uci -q get nagi.main.ads)" = 0 ] && [ "$(uci -q get nagi.main.privacy)" = 0 ]; then
+		adblock=0
+	fi
+	uci set "nagi.rules.adblock=$adblock" || exit 1
+fi
+uci -q delete nagi.main.ads
+uci -q delete nagi.main.privacy
+uci -q delete nagi.rules.allow
 uci commit nagi || exit 1
 
 if [ -d /etc/nagi/rules ]; then

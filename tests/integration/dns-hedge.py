@@ -14,8 +14,7 @@ files = {
     'config.uc': b'''export const selectDnsPort=62085,directDnsPort=62086,foreignDnsPort=62087;
 export function require(v,m){if(!v)die(m);};
 ''',
-    'cn-ipv4.txt': b'1.0.0.0/8\n',
-    'cn-ipv6.txt': b'2400::/12\n',
+    'china-ip.txt': b'1.0.0.0/8\n2400::/12\n',
 }
 with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as tar:
     for name, data in files.items():

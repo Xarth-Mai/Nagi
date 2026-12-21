@@ -141,8 +141,7 @@ def check():
         work = Path(tmp)
         for server in (direct, remote):
             threading.Thread(target=server.serve_forever, daemon=True).start()
-        (work / "cn-ipv4.txt").write_text("223.0.0.0/8\n")
-        (work / "cn-ipv6.txt").write_text("2400:3200::/32\n")
+        (work / "china-ip.txt").write_text("223.0.0.0/8\n2400:3200::/32\n")
         conf = work / "smartdns.conf"
         conf.write_text(f"""bind 127.0.0.1:61984
 bind-tcp 127.0.0.1:61984

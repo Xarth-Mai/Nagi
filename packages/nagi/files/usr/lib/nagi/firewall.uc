@@ -38,11 +38,12 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	}
 	if (length(nativeSources))
 		script += set('native_source4', 'ipv4_addr', nativeSources, 'flags interval; auto-merge;');
+	const chinaLines = filter(split(fs.readfile(rulesDir + '/china-ip.txt') ?? '', '\n'), length);
 	for (let ver in [4, 6]) {
 		const kind = ver == 4 ? 'ipv4_addr' : 'ipv6_addr';
 		const family = (address) => length(iptoarr(address)) == (ver == 4 ? 4 : 16);
 		const cidrs = (key) => map(filter(cfg[key].ranges, (entry) => entry.family == ver), (entry) => entry.cidr);
-		const china = filter(split(fs.readfile(rulesDir + '/cn-ipv' + ver + '.txt'), '\n'), length);
+		const china = filter(chinaLines, (line) => ver == 4 ? index(line, ':') < 0 : index(line, ':') >= 0);
 		const interval = 'flags interval; auto-merge;';
 		script += set('reserved' + ver, kind, ver == 4 ? reserved4 : reserved6, interval);
 		script += set('upstream' + ver, kind, filter(serverIPs, family));

@@ -139,11 +139,13 @@ ucode() {
     case "$2" in
         source) printf 'https://fixture.invalid/rules %s/key\n' "$FIXTURE" ;;
         proxy) printf 'proxy = "socks5h://127.0.0.1:61983"\n' ;;
-        list) printf 'direct.txt 10\n' ;;
+        list) printf 'direct-list.txt 10\n' ;;
         verify) printf 'bbbbbbbbbbbbbbbb\n' ;;
         trial) [ "$3" = bbbbbbbbbbbbbbbb ]; return $? ;;
     esac
 }
+pidof() { printf '4242\n'; }
+kill() { printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"; }
 curl() {
     local used_proxy=0 out=
     while [ "$#" -gt 0 ]; do
@@ -193,4 +195,5 @@ restart_nagi() {
             self.assertFalse(previous.exists())
             self.assertEqual((run / 'update-status').read_text().strip(), 'updated')
             self.assertEqual((work / 'restarts').read_text().splitlines(), ['trial'])
+            self.assertEqual((work / 'kills').read_text().splitlines(), ['-HUP 4242'])
             self.assertEqual((work / 'curl-modes').read_text().splitlines(), ['1', '0', '0', '0'])

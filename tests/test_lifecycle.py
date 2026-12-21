@@ -496,7 +496,9 @@ sleep() {
             work = Path(d)
             run_dir = self._run_schedule(work, 'tok123', initial_due='\n')
             self.assertEqual((work / 'called').read_text().strip(), 'automatic')
-            self.assertGreater(int((run_dir / 'update-due').read_text().strip()), 100000)
+            due = int((run_dir / 'update-due').read_text().strip())
+            self.assertGreaterEqual(due, 100000 + 86400)
+            self.assertLess(due, 100000 + 86400 + 3600)
             self.assertFalse((run_dir / 'update-due.new').exists())
 
     def test_schedule_exits_immediately_on_mismatched_token(self):

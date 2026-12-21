@@ -19,14 +19,28 @@ const pending = {};
 let nextId = 0, outstanding = 0, seq = 0;
 let foreignFails = 0, degradedUntil = 0, probingForeign = false, wasFileDegraded = false;
 
-function readRanges(path, size) {
+function packIntervals(ranges, width) {
+	sort(ranges, (a, b) => a[0] < b[0] ? -1 : a[0] == b[0] ? 0 : 1);
+	let merged = [];
+	for (let range in ranges) {
+		const previous = merged[-1];
+		if (!previous || range[0] > previous[1])
+			push(merged, range);
+		else if (range[1] > previous[1])
+			previous[1] = range[1];
+	}
+	return { intervals: join('', map(merged, (range) => range[0] + range[1])), width };
+}
+
+function readMainland(path) {
 	const data = fs.readfile(path);
 	require(data, 'Rules for smart DNS are missing');
-	let ranges = [];
+	let v4 = [], v6 = [];
 	for (let line in split(data, '\n')) {
 		if (!line)
 			continue;
 		const parts = split(line, '/');
+		const size = index(parts[0], ':') >= 0 ? 16 : 4;
 		const address = iptoarr(parts[0]), prefix = +parts[1];
 		require(length(address) == size && length(parts) == 2 && prefix >= 8 && prefix <= size * 8,
 			'Rules for smart DNS contain an invalid range');
@@ -37,24 +51,12 @@ function readRanges(path, size) {
 			push(low, address[i] & ~hostMask);
 			push(high, address[i] | hostMask);
 		}
-		push(ranges, [hexenc(chr(...low)), hexenc(chr(...high))]);
+		push(size == 4 ? v4 : v6, [hexenc(chr(...low)), hexenc(chr(...high))]);
 	}
-	sort(ranges, (a, b) => a[0] < b[0] ? -1 : a[0] == b[0] ? 0 : 1);
-	let merged = [];
-	for (let range in ranges) {
-		const previous = merged[-1];
-		if (!previous || range[0] > previous[1])
-			push(merged, range);
-		else if (range[1] > previous[1])
-			previous[1] = range[1];
-	}
-	return { intervals: join('', map(merged, (range) => range[0] + range[1])), width: size * 2 };
+	return { '1': packIntervals(v4, 8), '28': packIntervals(v6, 32) };
 }
 
-const mainland = {
-	'1': readRanges(ARGV[0] + '/cn-ipv4.txt', 4),
-	'28': readRanges(ARGV[0] + '/cn-ipv6.txt', 16)
-};
+const mainland = readMainland(ARGV[0] + '/china-ip.txt');
 gc('collect');
 
 function contains(ranges, address) {

@@ -4,8 +4,8 @@ msgstr ""
 "Language: zh_Hans\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgid "Ad filtering"
-msgstr "广告过滤"
+msgid "Ad and privacy blocking"
+msgstr "广告与隐私拦截"
 
 msgid "Advanced settings"
 msgstr "高级设置"
@@ -16,8 +16,8 @@ msgstr "允许代理 IPv6"
 msgid "Check for updates"
 msgstr "检查更新"
 
-msgid "Check for updates weekly"
-msgstr "每周自动检查更新"
+msgid "Check for updates daily"
+msgstr "每日自动检查更新"
 
 msgid "Checking for updates…"
 msgstr "正在检查更新…"
@@ -34,8 +34,8 @@ msgstr "无法开始规则更新"
 msgid "Custom rules"
 msgstr "自定义规则"
 
-msgid "Direct and proxy targets accept domains, IP addresses and CIDR ranges. Domains excluded from filtering bypass ad and privacy filters."
-msgstr "直连和代理可填写域名、IP 地址或 CIDR 网段。不拦截的域名会跳过广告与追踪过滤"
+msgid "Direct and proxy targets accept domains, IP addresses and CIDR ranges. Blocked domains apply to DNS queries."
+msgstr "直连和代理可填写域名、IP 地址或 CIDR 网段。拦截规则仅填写域名，在 DNS 阶段生效。"
 
 msgid "DNS"
 msgstr "DNS"
@@ -154,14 +154,14 @@ msgstr "无法应用规则更新"
 msgid "Previous rules restored"
 msgstr "已恢复上一版规则"
 
-msgid "Privacy protection"
-msgstr "隐私保护"
+msgid "Block domains"
+msgstr "拦截域名"
+
+msgid "Block rules"
+msgstr "拦截规则"
 
 msgid "Protection"
 msgstr "保护"
-
-msgid "Domains excluded from filtering"
-msgstr "不拦截的域名"
 
 msgid "Proxy"
 msgstr "代理"
@@ -186,9 +186,6 @@ msgstr "选择或输入设备地址"
 
 msgid "Loaded rule counts"
 msgstr "已加载规则条数"
-
-msgid "Mainland China domains"
-msgstr "大陆域名"
 
 msgid "Mainland China IPv4 ranges"
 msgstr "大陆 IPv4 网段"

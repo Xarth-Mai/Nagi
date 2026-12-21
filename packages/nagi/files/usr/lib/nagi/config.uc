@@ -39,7 +39,7 @@ function errorCode() {
 }
 
 function validRuleManifest(manifest) {
-	return manifest?.format == 1 && match(manifest.version, /^[a-f0-9]{16}$/) &&
+	return manifest?.format == 2 && match(manifest.version, /^[a-f0-9]{16}$/) &&
 		(manifest.release_version == null || (type(manifest.release_version) == 'string' &&
 			match(manifest.release_version, /^[0-9]{4}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])[a-z]?$/)));
 }
@@ -305,21 +305,20 @@ function settings(uci) {
 			bypass.ether[lc(value)] = true;
 		}
 	}
-	const direct = policy(rules.direct, true), proxy = policy(rules.proxy, true), allow = policy(rules.allow, false);
+	const direct = policy(rules.direct, true), proxy = policy(rules.proxy, true), block = policy(rules.block, false);
 	for (let a in direct.ranges)
 		for (let b in proxy.ranges)
 			require(!intersect(a, b), 'Direct and proxy CIDRs overlap');
 	for (let a in keys(direct.domains))
-		for (let b in keys(proxy.domains))
-			require(!within(a, b) && !within(b, a), 'Direct and proxy domains overlap');
+		require(!(a in proxy.domains), 'Direct and proxy domains overlap');
 	const lan = items(main.lan_interfaces);
 	require(length(lan) >= 1 && length(lan) <= 8, 'Select one to eight trusted LAN networks');
 	for (let name in lan)
 		require(match(name, /^[a-zA-Z0-9_]+$/), 'Invalid LAN network name');
 	return {
-		mode, server, port: +port, password, username, method, lan, domestic, foreign, probeUrl, direct, proxy, allow, bypass,
+		mode, server, port: +port, password, username, method, lan, domestic, foreign, probeUrl, direct, proxy, block, bypass,
 		ports, tcp: !!length(ports.tcp_proxy), udp: !!length(ports.udp_proxy), ipv6: option(main, 'ipv6', '1'),
-		ads: option(main, 'ads', '1'), privacy: option(main, 'privacy', '1')
+		adblock: option(rules, 'adblock', '1')
 	};
 }
 

@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for source in felixonmars/dnsmasq-china-list/master gaoyifan/china-operator-ip/ip-lists; do
+          for source in gaoyifan/china-operator-ip/ip-lists hagezi/dns-blocklists/main; do
             repo="${source%/*}"
             revision="$(gh api "repos/$repo/commits/${source##*/}" --jq .sha)"
             if ! jq -e --arg repo "$repo" --arg revision "$revision" \
@@ -95,28 +95,29 @@ jobs:
             prev_version=$(jq -r '.release_version // empty' "$prev_dir/manifest.json")
           fi
 
-          cn_rev=$(gh api repos/felixonmars/dnsmasq-china-list/commits/master --jq .sha)
           ip_rev=$(gh api repos/gaoyifan/china-operator-ip/commits/ip-lists --jq .sha)
+          hagezi_rev=$(gh api repos/hagezi/dns-blocklists/commits/main --jq .sha)
           src_dir=$(mktemp -d "$RUNNER_TEMP/sources.XXXXXX")
           cand_dir=$(mktemp -d "$RUNNER_TEMP/candidate.XXXXXX")
-          python3 - "$cn_rev" "$ip_rev" "$src_dir" "$prev_version" "$cand_dir" <<'PY'
+          python3 - "$ip_rev" "$hagezi_rev" "$src_dir" "$prev_version" "$cand_dir" <<'PY'
           import datetime, hashlib, importlib.util, json, pathlib, sys, urllib.request
 
-          cn_rev, ip_rev, src_dir, prev_ver, cand_dir = sys.argv[1:]
+          ip_rev, hagezi_rev, src_dir, prev_ver, cand_dir = sys.argv[1:]
           spec = importlib.util.spec_from_file_location("build_rules", "scripts/build-rules.py")
           mod = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(mod)
 
           revs = {
-              "felixonmars/dnsmasq-china-list": cn_rev,
               "gaoyifan/china-operator-ip": ip_rev,
+              "hagezi/dns-blocklists": hagezi_rev,
           }
           sources = json.loads(pathlib.Path("rules/sources.json").read_bytes())
           src_path = pathlib.Path(src_dir)
           for name, rec in sources.items():
-              rec["revision"] = revs[rec["repository"]]
-              url = f"https://raw.githubusercontent.com/{rec['repository']}/{rec['revision']}/{rec['path']}"
-              with urllib.request.urlopen(url, timeout=60) as resp:
+              if rec["repository"] in revs:
+                  rec["revision"] = revs[rec["repository"]]
+              req = urllib.request.Request(mod.source_url(rec), headers={"User-Agent": "nagi-rules-builder"})
+              with urllib.request.urlopen(req, timeout=60) as resp:
                   raw = resp.read(mod.LIMIT + 1)
               if len(raw) > mod.LIMIT:
                   raise ValueError(f"Source exceeds size limit: {name}")
@@ -130,6 +131,7 @@ jobs:
           mod.build(pathlib.Path(cand_dir), local=src_path, sources_path=sources_file, version=version)
           PY
           if [[ -f "$prev_dir/manifest.json" ]] && \
+             jq -e '.format == 2' "$prev_dir/manifest.json" >/dev/null && \
              cmp -s <(jq -S '.files' "$prev_dir/manifest.json") <(jq -S '.files' "$cand_dir/manifest.json"); then
             echo 'Rules already match the latest published release.'
             echo 'changed=false' >> "$GITHUB_OUTPUT"

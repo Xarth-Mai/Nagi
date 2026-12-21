@@ -36,22 +36,27 @@ uci() {
 		"-q get nagi.main") return 0 ;;
 		"-q get nagi.dns.domestic") return 1 ;;
 		"-q get nagi.dns.probe_url") printf '%s\n' "$OLD_PROBE" ;;
-		"set nagi.dns.probe_url="*) printf '%s\n' "$2" >>"$LOG" ;;
+		"-q get nagi.rules.adblock") return 1 ;;
+		"-q get nagi.main.ads") printf '%s\n' "${OLD_ADS:-1}" ;;
+		"-q get nagi.main.privacy") printf '%s\n' "${OLD_PRIVACY:-1}" ;;
+		"set nagi.dns.probe_url="*|"set nagi.rules.adblock="*) printf '%s\n' "$2" >>"$LOG" ;;
 	esac
 	return 0
 }
 '''
-        for old, expected in [
-            ('https://www.gstatic.com/generate_204', ['nagi.dns.probe_url=https://cp.cloudflare.com/generate_204']),
-            ('https://custom.example/204', []),
+        for old, ads, privacy, expected in [
+            ('https://www.gstatic.com/generate_204', '1', '1',
+             ['nagi.dns.probe_url=https://cp.cloudflare.com/generate_204', 'nagi.rules.adblock=1']),
+            ('https://custom.example/204', '0', '0', ['nagi.rules.adblock=0']),
+            ('https://custom.example/204', '0', '1', ['nagi.rules.adblock=1']),
         ]:
-            with self.subTest(old=old), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(old=old, ads=ads, privacy=privacy), tempfile.TemporaryDirectory() as directory:
                 log = Path(directory) / 'uci.log'
                 subprocess.run(
                     ['sh', '-s'],
                     input=stub + '\n' + script,
                     text=True,
-                    env={**os.environ, 'OLD_PROBE': old, 'LOG': str(log)},
+                    env={**os.environ, 'OLD_PROBE': old, 'OLD_ADS': ads, 'OLD_PRIVACY': privacy, 'LOG': str(log)},
                     check=True,
                 )
                 lines = log.read_text().splitlines() if log.exists() else []

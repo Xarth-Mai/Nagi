@@ -1,5 +1,2 @@
 # SPDX-License-Identifier: MPL-2.0
-api.github.com
-github.com
-githubusercontent.com
-copilot.microsoft.com
+# Explicit proxy exceptions not yet covered by upstream proxy rules.

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MPL-2.0
-# Nagi curated. Dedicated ad delivery endpoints.
+# Dedicated ad endpoints missing from HaGeZi Multi LIGHT.
 doubleclick.net
-googlesyndication.com
 adservice.google.com

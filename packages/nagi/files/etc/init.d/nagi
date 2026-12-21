@@ -44,6 +44,7 @@ clear_wait() {
 clean_runtime() {
 	rm -f "$RUN/meta.json" "$RUN/state" "$RUN/state.new" "$RUN/proxy-degraded" \
 		"$RUN/core.json" "$RUN/core.yaml" "$RUN/curl.conf" "$RUN/smartdns.conf" \
+		"$RUN/direct-list.txt" "$RUN/proxy-list.txt" "$RUN/block-list.txt" \
 		"$RUN/firewall.nft" "$RUN/lan.nft" "$RUN/rules-path" "$RUN/net-fingerprint"
 }
 

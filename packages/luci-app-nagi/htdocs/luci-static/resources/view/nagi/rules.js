@@ -19,7 +19,7 @@ return view.extend({
 	render([, initial, hosts]) {
 		const map = new form.Map('nagi');
 		const settings = map.section(form.NamedSection, 'rules', 'rules', _('Updates'));
-		const automatic = settings.option(form.Flag, 'auto_update', _('Check for updates weekly'));
+		const automatic = settings.option(form.Flag, 'auto_update', _('Check for updates daily'));
 		automatic.default = '1';
 		automatic.rmempty = false;
 
@@ -81,11 +81,11 @@ return view.extend({
 		}
 
 		const custom = map.section(form.NamedSection, 'rules', 'rules', _('Custom rules'));
-		custom.description = _('Direct and proxy targets accept domains, IP addresses and CIDR ranges. Domains excluded from filtering bypass ad and privacy filters.');
+		custom.description = _('Direct and proxy targets accept domains, IP addresses and CIDR ranges. Blocked domains apply to DNS queries.');
 		for (const [name, title, example] of [
 			['direct', _('Connect directly to'), 'example.com'],
 			['proxy', _('Use proxy for'), '203.0.113.0/24'],
-			['allow', _('Domains excluded from filtering'), 'ads.example.com']
+			['block', _('Block domains'), 'ads.example.com']
 		])
 			custom.option(form.DynamicList, name, title).placeholder = example;
 
@@ -99,9 +99,8 @@ return view.extend({
 			})
 		}, _('Check for updates'));
 		const counters = [
-			['cn-domain', _('Mainland China domains')], ['cn-ipv4', _('Mainland China IPv4 ranges')],
-			['cn-ipv6', _('Mainland China IPv6 ranges')], ['direct', _('Direct targets')], ['proxy', _('Proxy targets')],
-			['ads', _('Ad filtering')], ['privacy', _('Privacy protection')], ['allow', _('Domains excluded from filtering')]
+			['china-ipv4', _('Mainland China IPv4 ranges')], ['china-ipv6', _('Mainland China IPv6 ranges')],
+			['direct', _('Direct targets')], ['proxy', _('Proxy targets')], ['block', _('Block rules')]
 		].map(([key, title]) => [key, E('dt', {}, title), E('dd')]);
 		let previous = initial;
 		let showSuccess = false;

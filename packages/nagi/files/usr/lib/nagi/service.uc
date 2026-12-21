@@ -17,36 +17,72 @@ function lines(path) {
 	return filter(split(fs.readfile(path) ?? '', '\n'), length);
 }
 
-function ruleCounts(cfg, rulesPath, routing, allowed, blocked) {
-	const counts = { direct: 0, proxy: 0, ads: 0, privacy: 0, allow: 0 };
-	const owners = {};
-	for (let name in routing)
-		owners[name] = routing[name];
-	for (let name in blocked)
-		owners[name] = blocked[name];
-	for (let key in ['direct', 'proxy'])
-		for (let range in cfg[key].ranges)
-			owners[range.cidr] = key;
-	for (let name in owners)
-		counts[owners[name]]++;
-	const allowSet = {};
-	for (let name in allowed)
-		allowSet[name] = true;
-	counts.allow = length(keys(allowSet));
-	for (let key in ['cn-domain', 'cn-ipv4', 'cn-ipv6']) {
-		const file = fs.open(rulesPath + '/' + key + '.txt', 'r');
-		if (!file)
-			continue;
-		let count = 0, line;
-		while ((line = file.read('line')) != null) {
-			const value = trim(line);
-			if (value && !owners[value])
-				count++;
-		}
-		file.close();
-		counts[key] = count;
+function bareDomain(entry) {
+	return (substr(entry, 0, 2) == '-.' || substr(entry, 0, 2) == '*.') ? substr(entry, 2) : entry;
+}
+
+function coveredBy(entry, parents) {
+	if (!length(parents))
+		return false;
+	const name = bareDomain(entry);
+	for (let parent in parents)
+		if (within(name, parent))
+			return true;
+	return false;
+}
+
+function filterRuleFile(src, dst, excluded) {
+	if (!length(excluded))
+		return { path: src, count: countLines(src) };
+	const reader = fs.open(src, 'r');
+	if (!reader)
+		require(false, 'Cannot prepare filtered rules', EX_RUNTIME);
+	const writer = fs.open(dst, 'w');
+	if (!writer) {
+		reader.close();
+		require(false, 'Cannot prepare filtered rules', EX_RUNTIME);
 	}
-	return counts;
+	let count = 0, line;
+	while ((line = reader.read('line')) != null) {
+		const value = trim(line);
+		if (!value || coveredBy(value, excluded))
+			continue;
+		writer.write(value + '\n');
+		count++;
+	}
+	reader.close();
+	writer.close();
+	return { path: dst, count };
+}
+
+function countLines(path) {
+	const file = fs.open(path, 'r');
+	if (!file)
+		return 0;
+	let count = 0, line;
+	while ((line = file.read('line')) != null)
+		if (trim(line))
+			count++;
+	file.close();
+	return count;
+}
+
+function countChinaRanges(rulesPath) {
+	const file = fs.open(rulesPath + '/china-ip.txt', 'r');
+	if (!file)
+		return { 'china-ipv4': 0, 'china-ipv6': 0 };
+	let v4 = 0, v6 = 0, line;
+	while ((line = file.read('line')) != null) {
+		const value = trim(line);
+		if (!value)
+			continue;
+		if (index(value, ':') >= 0)
+			v6++;
+		else
+			v4++;
+	}
+	file.close();
+	return { 'china-ipv4': v4, 'china-ipv6': v6 };
 }
 
 function listener(cfg, server) {
@@ -132,36 +168,44 @@ proxy-server ${proxy} -name outbound
 	const toIP = (tag) => '#4:inet#nagi#domain_' + tag + '4,#6:inet#nagi#domain_' + tag + '6';
 	const domestic = ' -nameserver direct -speed-check-mode ping,tcp:443 -nftset ' + toIP('direct');
 	const foreign = ' -nameserver foreign -speed-check-mode none -nftset ' + toIP('proxy');
-	config += 'domain-set -name cn -file ' + rulesPath + '/cn-domain.txt\n';
-	config += 'domain-rules /domain-set:cn/' + domestic + '\n';
-	let routing = {};
-	const users = [...keys(cfg.direct.domains), ...keys(cfg.proxy.domains)];
-	for (let key in ['direct', 'proxy'])
-		for (let name in lines(rulesPath + '/' + key + '.txt'))
-			if (!length(filter(users, (parent) => within(name, parent))))
-				routing[name] = key;
-	for (let name in keys(cfg.direct.domains))
-		routing[name] = 'direct';
-	for (let name in keys(cfg.proxy.domains))
-		routing[name] = 'proxy';
-	for (let name in keys(routing))
-		config += 'domain-rules /' + name + '/' + (routing[name] == 'direct' ? domestic : foreign) + '\n';
+	const userDirect = keys(cfg.direct.domains);
+	const userProxy = keys(cfg.proxy.domains);
+	const userBlock = keys(cfg.block.domains);
+	const userRouting = [...userDirect, ...userProxy];
+	const directSet = filterRuleFile(rulesPath + '/direct-list.txt', run + '/direct-list.txt', userRouting);
+	const proxySet = filterRuleFile(rulesPath + '/proxy-list.txt', run + '/proxy-list.txt', userRouting);
+	const blockSet = cfg.adblock
+		? filterRuleFile(rulesPath + '/block-list.txt', run + '/block-list.txt', userRouting)
+		: { path: null, count: 0 };
 
-	const allowed = [...lines(rulesPath + '/allow.txt'), ...keys(cfg.allow.domains)];
-	const unblocked = ip(cfg.server) ? allowed : [...allowed, cfg.server];
-	for (let name in unblocked)
-		config += 'address /' + name + '/-\n';
-	let blocked = {};
-	for (let key in ['ads', 'privacy'])
-		if (cfg[key])
-			for (let name in lines(rulesPath + '/' + key + '.txt'))
-				if (!blocked[name] && !length(filter(unblocked, (parent) => within(name, parent))))
-					blocked[name] = key;
-	for (let name in keys(blocked))
+	config += 'domain-set -name direct -file ' + directSet.path + '\n';
+	config += 'domain-set -name proxy -file ' + proxySet.path + '\n';
+	config += 'domain-rules /domain-set:direct/' + domestic + '\n';
+	config += 'domain-rules /domain-set:proxy/' + foreign + '\n';
+	if (cfg.adblock) {
+		config += 'domain-set -name block -file ' + blockSet.path + '\n';
+		config += 'address /domain-set:block/#\n';
+	}
+	// Built-in blocks under userRouting are filtered above; only emit -address - when overriding a user block parent
+	// because SmartDNS ORs DOMAIN_FLAG_ADDR_IGN across ancestors and would otherwise silence child user blocks.
+	for (let name in userBlock)
 		config += 'address /' + name + '/#\n';
+	for (let name in userDirect)
+		config += 'domain-rules /' + name + '/' + (coveredBy(name, userBlock) ? ' -address -' : '') + domestic + '\n';
+	for (let name in userProxy)
+		config += 'domain-rules /' + name + '/' + (coveredBy(name, userBlock) ? ' -address -' : '') + foreign + '\n';
+	if (!ip(cfg.server))
+		config += 'address /' + cfg.server + '/-\n';
 	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
-	return ruleCounts(cfg, rulesPath, routing, allowed, blocked);
+	const chinaCounts = countChinaRanges(rulesPath);
+	return {
+		'china-ipv4': chinaCounts['china-ipv4'],
+		'china-ipv6': chinaCounts['china-ipv6'],
+		direct: directSet.count + length(userDirect) + length(cfg.direct.ranges),
+		proxy: proxySet.count + length(userProxy) + length(cfg.proxy.ranges),
+		block: blockSet.count + length(userBlock)
+	};
 }
 
 function portsFree() {

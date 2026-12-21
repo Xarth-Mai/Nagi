@@ -26,7 +26,7 @@ if [ "${1:-}" = schedule ]; then
 				printf '%s\n' "$((uptime + 900 + random % 3600))" >"$run/update-due.new" &&
 					mv -f "$run/update-due.new" "$run/update-due"
 			elif [ "$uptime" -ge "$due" ]; then
-				printf '%s\n' "$((uptime + 604800 + random % 43200))" >"$run/update-due.new" &&
+				printf '%s\n' "$((uptime + 86400 + random % 3600))" >"$run/update-due.new" &&
 					mv -f "$run/update-due.new" "$run/update-due"
 				"$lib/update.sh" automatic </dev/null >/dev/null 2>&1 &
 			fi
@@ -174,5 +174,7 @@ ln -s "$version" "$tmp_link"
 mv -Tf "$tmp_link" "$root/current"
 trial=
 sync
+dnsmasq_pid="$(pidof dnsmasq 2>/dev/null || true)"
+[ -z "$dnsmasq_pid" ] || kill -HUP $dnsmasq_pid 2>/dev/null || true
 prune_rules
 report updated

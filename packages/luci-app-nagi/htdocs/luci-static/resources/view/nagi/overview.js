@@ -147,12 +147,10 @@ return view.extend({
 		password.depends({ outbound: 'ss', method: /^(?!none$|plain$).+/ });
 		password.retain = true;
 
-		const protection = map.section(form.NamedSection, 'main', 'main', _('Protection'));
-		for (const [name, title] of [['ads', _('Ad filtering')], ['privacy', _('Privacy protection')]]) {
-			const flag = protection.option(form.Flag, name, title);
-			flag.default = '1';
-			flag.rmempty = false;
-		}
+		const protection = map.section(form.NamedSection, 'rules', 'rules', _('Protection'));
+		const adblock = protection.option(form.Flag, 'adblock', _('Ad and privacy blocking'));
+		adblock.default = '1';
+		adblock.rmempty = false;
 
 		const save = map.save.bind(map);
 		map.save = (...args) => {

@@ -52,21 +52,89 @@ for name in nagi nagi-rules luci-app-nagi; do
 	rsync -a --delete "$repo/packages/$name/" "package/nagi-local/$name/"
 done
 data=package/nagi-local/nagi-rules/data
-python3 "$repo/scripts/build-rules.py" "$data"
+rm -rf "$data" && mkdir -p "$data"
+bundled_official=0
 if [ -s "$repo/rules/official/url" ]; then
 	url="$(cat "$repo/rules/official/url")"
 	printf '%s\n' "$url" | grep -Eq '^https://[a-zA-Z0-9.-]+(/[a-zA-Z0-9._~-]+)+$'
 	# Only package a key and URL that already serve usable updates without credentials.
 	public="$repo/rules/official/rules.pub"
-	for file in manifest.json manifest.sig; do
-		curl -q --proto '=https' --proto-redir '=https' --location --max-redirs 5 \
-			--fail --silent --show-error --max-time 20 --max-filesize 65536 \
-			-o "$data/.official-$file" "$url/$file"
+	official_stage="$(mktemp -d "$base/.official.XXXXXXXX")"
+	trap 'rm -rf "$official_stage"' EXIT
+	manifest_ok=1
+	for pair in 'manifest.json 65536' 'manifest.sig 8192'; do
+		file="${pair% *}"
+		limit="${pair#* }"
+		if ! curl -q --proto '=https' --proto-redir '=https' --location --max-redirs 5 \
+			--fail --silent --show-error --max-time 20 --max-filesize "$limit" \
+			-o "$official_stage/$file" "$url/$file"; then
+			manifest_ok=0
+			break
+		fi
 	done
-	"$sdk/staging_dir/host/bin/usign" -V -q -p "$public" \
-		-m "$data/.official-manifest.json" -x "$data/.official-manifest.sig"
+	if [ "$manifest_ok" = 1 ]; then
+		"$sdk/staging_dir/host/bin/usign" -V -q -p "$public" \
+			-m "$official_stage/manifest.json" -x "$official_stage/manifest.sig"
+	fi
+	if [ "$manifest_ok" = 1 ] && python3 - "$official_stage/manifest.json" "$repo/rules/version" >"$official_stage/files" <<'PY'
+import json, pathlib, re, sys
+
+manifest = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+repo_version = pathlib.Path(sys.argv[2]).read_text().strip()
+expected = {
+    "china-ip.txt", "direct-list.txt", "proxy-list.txt", "block-list.txt",
+    "license-china-ip.txt", "license-ruleset-geodata.txt", "license-gfwlist.txt", "license-hagezi.txt",
+}
+if manifest.get("format") != 2 or not re.fullmatch(r"[a-f0-9]{16}", manifest.get("version", "")):
+    sys.exit(1)
+release_version = manifest.get("release_version", "")
+if not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}[a-z]?", release_version) or release_version < repo_version:
+    sys.exit(1)
+files = manifest.get("files")
+if not isinstance(files, dict) or set(files) != expected:
+    sys.exit(1)
+total = 0
+for name in sorted(expected):
+    info = files[name]
+    size = info.get("size")
+    digest = info.get("sha256", "")
+    if type(size) is not int or not (0 <= size <= 4000000) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        sys.exit(1)
+    total += size
+    if total > 5500000:
+        sys.exit(1)
+    print(f"{name} {size} {digest}")
+PY
+	then
+		ok=1
+		while read -r name size digest; do
+			limit="$size"
+			[ "$limit" -gt 0 ] || limit=1
+			if ! curl -q --proto '=https' --proto-redir '=https' --location --max-redirs 5 \
+				--fail --silent --show-error --max-time 45 --max-filesize "$limit" \
+				-o "$official_stage/$name" "$url/$name" ||
+				[ "$(wc -c <"$official_stage/$name")" -ne "$size" ] ||
+				[ "$(sha256sum "$official_stage/$name" | awk '{print $1}')" != "$digest" ]; then
+				ok=0
+				break
+			fi
+		done <"$official_stage/files"
+		if [ "$ok" = 1 ]; then
+			cp "$official_stage"/*.txt "$official_stage/manifest.json" "$data/"
+			bundled_official=1
+			echo "Bundled signed official rules from $url"
+		fi
+	fi
+	if [ "$bundled_official" != 1 ]; then
+		echo "Falling back to pinned repository rules" >&2
+	fi
 	mkdir -p "$data/official"
 	cp "$repo/rules/official/url" "$public" "$data/official/"
+	rm -rf "$official_stage"
+	trap - EXIT
+fi
+if [ "$bundled_official" != 1 ]; then
+	python3 "$repo/scripts/build-rules.py" "$data"
 fi
 cat >.config <<'CONFIG'
 CONFIG_PACKAGE_nagi=m

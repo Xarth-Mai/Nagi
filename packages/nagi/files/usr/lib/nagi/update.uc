@@ -8,8 +8,9 @@ import { domain, ip, require, readCommand, ruleSource, validRuleManifest, run, s
 
 const uci = cursor();
 const cfg = uci.get_all('nagi', 'rules') ?? {};
-const names = ['cn-domain', 'cn-ipv4', 'cn-ipv6', 'direct', 'proxy', 'ads', 'privacy', 'allow',
-	'cn-domain-license', 'cn-ip-license'];
+const names = ['china-ip', 'direct-list', 'proxy-list', 'block-list',
+	'license-china-ip', 'license-ruleset-geodata', 'license-gfwlist', 'license-hagezi'];
+const budgets = { 'china-ip': 20000, 'direct-list': 50000, 'proxy-list': 100000, 'block-list': 250000 };
 try {
 	if (ARGV[0] == 'trial') {
 		const meta = json(fs.readfile(run + '/meta.json') ?? '{}') ?? {};
@@ -52,47 +53,53 @@ try {
 	const manifest = json(fs.readfile(dir + '/manifest.json'));
 	require(validRuleManifest(manifest), 'Invalid format or rule version');
 	require(length(keys(manifest.files)) == length(names), 'Unexpected files in manifest');
-	let count = 0, size = 0;
+	let size = 0;
 	for (let name in names) {
 		const filename = name + '.txt';
 		const path = dir + '/' + filename;
 		const info = manifest.files[filename];
-		require(info && type(info.size) == 'int' && info.size >= 0 && info.size <= 3500000 &&
+		require(info && type(info.size) == 'int' && info.size >= 0 && info.size <= 4000000 &&
 			match(info.sha256, /^[a-f0-9]{64}$/), 'Invalid file attributes');
 		size += info.size;
-		require(size <= 4500000, 'Rule version exceeds size budget');
+		require(size <= 5500000, 'Rule version exceeds size budget');
 		if (ARGV[0] == 'list') {
 			print(filename, ' ', info.size, '\n');
 			continue;
 		}
 		require(fs.stat(path)?.size == info.size &&
 			split(readCommand('sha256sum ' + path), ' ')[0] == info.sha256, 'Incorrect rule file checksum or size');
-		if (name in ['cn-domain-license', 'cn-ip-license'])
+		if (substr(name, 0, 8) == 'license-')
 			continue;
-		if (name == 'cn-domain') {
-			// SmartDNS consumes this list directly. Scan it once without allocating an entry array.
-			require(system("LC_ALL=C grep -qEv '^[a-z0-9][a-z0-9.-]*$' " + path) == 1,
-				'Invalid domestic domain list');
-			continue;
-		}
-		for (let line in split(fs.readfile(path), '\n')) {
-			if (!line)
-				continue;
-			if (name == 'cn-ipv4' || name == 'cn-ipv6') {
-				const fields = split(line, '/');
-		const address = fields[0], prefix = fields[1], extra = fields[2];
-				const parsed = ip(address);
-				const width = name == 'cn-ipv4' ? 32 : 128;
-				require(parsed && length(iptoarr(parsed)) == width / 8 && extra == null &&
-					match(prefix ?? '', /^[0-9]{1,3}$/) && +prefix >= 8 && +prefix <= width, 'Invalid CIDR in signed rules');
-			} else {
-				require(domain(line) == line, 'Invalid domain rule');
-			}
-			if (name == 'ads' || name == 'privacy')
+		require(info.size > 0, 'Empty rule file');
+		if (name == 'china-ip') {
+			const file = fs.open(path, 'r');
+			require(file, 'Missing China IP rule file');
+			let count = 0, line;
+			while ((line = file.read('line')) != null) {
+				const value = trim(line);
+				if (!value)
+					continue;
+				const fields = split(value, '/');
+				const parsed = ip(fields[0]);
+				const width = index(fields[0], ':') >= 0 ? 128 : 32;
+				require(parsed && length(iptoarr(parsed)) == width / 8 && fields[2] == null &&
+					match(fields[1] ?? '', /^[0-9]{1,3}$/) && +fields[1] >= 8 && +fields[1] <= width,
+					'Invalid CIDR in signed rules');
 				count++;
+			}
+			file.close();
+			require(count > 0 && count <= budgets[name], 'China IP rules exceed entry budget');
+			continue;
 		}
+		// SmartDNS consumes domain-set lists directly. Scan without allocating an entry array.
+		const pattern = name == 'block-list'
+			? '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+			: '^(-\\.|\\*\\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$';
+		require(system("LC_ALL=C grep -qEv '" + pattern + "' " + path) == 1 &&
+			system("LC_ALL=C grep -qE '(^|\\.|^-\\.|^\\*\\.)[0-9]+$' " + path) == 1, 'Invalid domain list');
+		const count = +trim(readCommand('wc -l < ' + path));
+		require(count > 0 && count <= budgets[name], 'Rule list exceeds entry budget');
 	}
-	require(count <= 50000, 'Protection rules exceed entry budget');
 	if (ARGV[0] == 'verify')
 		print(manifest.version);
 } catch (error) {

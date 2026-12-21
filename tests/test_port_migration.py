@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / 'packages/nagi/files/etc/uci-defaults/90-nagi-product'
 DEFAULTS = {
+    'nagi.rules.adblock': '1',
     'nagi.rules.tcp_proxy_mode': 'common',
     'nagi.rules.udp_proxy_mode': 'dns',
     'nagi.rules.tcp_block_mode': 'none',
