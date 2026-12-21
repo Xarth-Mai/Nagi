@@ -2,9 +2,9 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=nagi-rules
-PKG_VERSION:=0.2.4
+PKG_VERSION:=0.3.0
 PKG_RELEASE:=1
-PKG_LICENSE:=MPL-2.0 MIT WTFPL
+PKG_LICENSE:=MPL-2.0 MIT GPL-3.0-only LGPL-2.1-only
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -19,8 +19,12 @@ define Build/Compile
 endef
 
 define Package/nagi-rules/install
-	$(INSTALL_DIR) $(1)/usr/share/nagi/rules
-	$(INSTALL_DATA) ./data/*.txt ./data/manifest.json $(1)/usr/share/nagi/rules/
+	$(INSTALL_DIR) $(1)/usr/share/nagi/rules $(1)/usr/share/nagi/rules/LICENSES
+	$(INSTALL_DATA) ./data/china-ip.txt ./data/direct-list.txt ./data/proxy-list.txt ./data/block-list.txt ./data/manifest.json $(1)/usr/share/nagi/rules/
+	for file in ./data/license-*.txt; do \
+		name="$${file##*/license-}"; \
+		$(INSTALL_DATA) "$$file" "$(1)/usr/share/nagi/rules/LICENSES/$$name"; \
+	done
 	if [ -d ./data/official ]; then \
 		$(INSTALL_DIR) $(1)/usr/share/nagi/official-rules; \
 		$(INSTALL_DATA) ./data/official/url ./data/official/rules.pub $(1)/usr/share/nagi/official-rules/; \
