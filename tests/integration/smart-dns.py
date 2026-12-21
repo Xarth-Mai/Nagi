@@ -121,7 +121,9 @@ def check():
         "v6.test": (0.08, 0, ["2400:3200::1"]),
         "negative.test": (0.08, 3, []),
         "alias.test": (0.08, 0, ["223.5.5.7"]),
+        "text.test": (0, 0, ["direct-fallback"]),
         "unusable.test": (0, 0, ["203.0.113.3"]),
+        "blackhole.test": (0, 0, ["203.0.113.4"]),
     }
     foreign_answers = {
         "proxy.test": (0, 0, ["223.5.5.4"]),
@@ -151,6 +153,7 @@ server 127.0.0.1:{DIRECT} -group direct -exclude-default-group
 server 127.0.0.1:{REMOTE} -group foreign -exclude-default-group
 nameserver /direct.test/direct
 nameserver /proxy.test/foreign
+domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache
 address /blocked.test/#
 speed-check-mode none
 dualstack-ip-selection no
@@ -158,11 +161,13 @@ cache-size 32
 cache-persist no
 log-file /dev/null
 """)
+        degraded_flag = work / "proxy-degraded"
         try:
-            processes.append(subprocess.Popen(binary("usr/bin/ucode", "-L", ROOT / "usr/lib/ucode", MODULE, work)))
+            processes.append(subprocess.Popen(binary("usr/bin/ucode", "-L", ROOT / "usr/lib/ucode", MODULE, work, degraded_flag)))
             processes.append(subprocess.Popen(binary("usr/sbin/smartdns", "-f", "-p", "-", "-c", conf)))
             time.sleep(0.25)
             assert all(p.poll() is None for p in processes)
+            assert ask("health.nagi.invalid")[:2] == (0, {"127.0.0.1"})
             for name, kind, tcp, expected in (
                 ("direct.test", 1, False, "203.0.113.9"),
                 ("proxy.test", 1, False, "223.5.5.4"),
@@ -184,7 +189,32 @@ log-file /dev/null
             assert not ask("blocked.test")[1]
             assert "blocked.test" not in direct.queries and "blocked.test" not in remote.queries
             rcode, values, _ = ask("unusable.test", endpoint=SELECTOR)
-            assert (rcode, values) == (2, set()), (rcode, values)
+            assert (rcode, values) == (0, {"203.0.113.3"}), (rcode, values)
+
+            # Active proxy-degraded flag routes unmatched A and TXT straight to direct without foreign delay.
+            degraded_flag.touch()
+            rcode, values, elapsed = ask("text.test", kind=16, endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"direct-fallback"}) and elapsed < 0.5, (rcode, values, elapsed)
+            rcode, values, elapsed = ask("remote.test", endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"203.0.113.2"}) and elapsed < 0.5, (rcode, values, elapsed)
+            degraded_flag.unlink()
+            rcode, values, _ = ask("text.test", kind=16, endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"remote-only"}), (rcode, values)
+
+            # Queue burst (>256) with blackholed foreign evicts stuck foreign queries and trips passive circuit breaker.
+            remote.answers.clear()
+            sockets = []
+            for i in range(270):
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.setblocking(False)
+                q = struct.pack("!H", i + 1) + bytes.fromhex("01000001000000000000") + name_wire(f"burst{i}.test") + struct.pack("!HH", 65, 1)
+                s.sendto(q, SELECTOR)
+                sockets.append(s)
+            time.sleep(0.2)
+            rcode, values, elapsed = ask("blackhole.test", endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"203.0.113.4"}) and elapsed < 0.5, (rcode, values, elapsed)
+            for s in sockets:
+                s.close()
         finally:
             for process in processes:
                 process.terminate()

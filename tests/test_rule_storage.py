@@ -85,7 +85,12 @@ restart_nagi() {
     if [ -n "${NAGI_RULES_TRIAL:-}" ]; then
         printf 'trial\n' >>"$FIXTURE/restarts"
         [ "$FAIL_AT" != trial ] && [ "$FAIL_AT" != restore ] && [ "$FAIL_AT" != restore_error ] || return 1
-        printf 'running\n' >"$FIXTURE/run/lifecycle"
+        printf 'starting\n' >"$FIXTURE/run/lifecycle"
+        if [ "$FAIL_AT" = trial_crash ]; then
+            printf 'degraded degraded dns_probe\n' >"$FIXTURE/run/state"
+        else
+            printf 'healthy healthy none\n' >"$FIXTURE/run/state"
+        fi
         return 0
     fi
     printf 'restore\n' >>"$FIXTURE/restarts"
@@ -94,7 +99,7 @@ restart_nagi() {
         return 0
     fi
     [ "$FAIL_AT" != restore ] || return 1
-    printf 'running\n' >"$FIXTURE/run/lifecycle"
+    printf 'starting\n' >"$FIXTURE/run/lifecycle"
     return 0
 }
 '''
@@ -165,7 +170,8 @@ grep() {
 }
 restart_nagi() {
     printf 'trial\n' >>"$FIXTURE/restarts"
-    printf 'running\n' >"$FIXTURE/run/lifecycle"
+    printf 'starting\n' >"$FIXTURE/run/lifecycle"
+    printf 'healthy degraded proxy_probe\n' >"$FIXTURE/run/state"
     printf '%s\n' "$NAGI_RULES_TRIAL" >"$FIXTURE/run/rules-path"
 }
 '''

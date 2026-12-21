@@ -25,13 +25,18 @@ return baseclass.extend({
 			disabled: _('Disabled'),
 			stopped: _('Stopped'),
 			waiting_network: _('Waiting for network'),
-			running: _('Running'),
+			starting: _('Starting'),
+			healthy: _('Running'),
+			degraded: _('Degraded'),
 			error: _('Initialization failed')
 		})[state] || _('Unavailable');
 	},
 
 	reason(value) {
 		return ({
+			firewall: _('The active firewall cannot be proxied safely'),
+			dns_probe: _('SmartDNS health check failed'),
+			proxy_probe: _('Proxy health check failed'),
 			'WAN device is not ready': _('Waiting for WAN interface to become ready.'),
 			'LAN device is not ready': _('Waiting for LAN interface to become ready.'),
 			'Network service is not ready': _('Waiting for the network service to become ready.'),

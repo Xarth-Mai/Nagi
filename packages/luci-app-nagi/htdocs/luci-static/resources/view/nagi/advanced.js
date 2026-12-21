@@ -31,13 +31,19 @@ return view.extend({
 		const empty = E('p', { 'class': 'nagi-runtime-empty' }, _('No recent Nagi events'));
 		function show(state, lines) {
 			const status = nagi.serviceStatus(state);
-			const active = status === 'running';
+			const active = status === 'healthy';
 			const protocols = active && (state.tcp || state.udp) ?
 				[state.tcp ? 'TCP' : '', state.udp ? 'UDP' : '', state.ipv6 ? 'IPv4 / IPv6' : 'IPv4']
 					.filter(Boolean).join(' · ') : '—';
 			let statusText = nagi.statusLabel(status);
-			if (status === 'error' && state.reason)
+			if (status === 'degraded') {
+				const detail = state.proxy === 'expired' ? _('Health lease expired') :
+					state.reason && state.reason !== 'healthy' ? nagi.reason(state.reason) : '';
+				if (detail)
+					statusText += ' · ' + detail;
+			} else if (status === 'error' && state.reason) {
 				statusText += ' · ' + nagi.reason(state.reason);
+			}
 			const values = [
 				[_('Routing'), active && (state.tcp || state.udp) ? _('Split routing') : _('Direct routing')],
 				[_('DNS'), state.dns === 'smartdns' ? 'SmartDNS' : _('Native DNS')],

@@ -12,17 +12,6 @@ chmod 700 "$run"
 if [ "${1:-}" = schedule ]; then
 	token="${2:-}"
 	[ -n "$token" ] || exit 0
-	# Wait for SmartDNS to listen before dropping dnsmasq's cache.
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
-		[ "$(cat "$run/generation" 2>/dev/null || true)" = "$token" ] || exit 0
-		if grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
-			for pid in $(pidof dnsmasq 2>/dev/null || true); do
-				kill -HUP "$pid" 2>/dev/null || true
-			done
-			break
-		fi
-		sleep 1
-	done
 	while [ "$(cat "$run/generation" 2>/dev/null || true)" = "$token" ]; do
 		if [ "$(uci -q get nagi.rules.auto_update || true)" != 0 ] &&
 			{ [ -s /usr/share/nagi/official-rules/url ] || [ -n "$(uci -q get nagi.rules.update_url || true)" ]; }; then
@@ -92,7 +81,7 @@ cleanup() {
 	if [ "$result" != 0 ] && [ "$pending" ]; then
 		if [ -z "$trial" ]; then
 			report update_failed
-		elif /etc/init.d/nagi restart && [ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ]; then
+		elif /etc/init.d/nagi restart && [ -f "$run/generation" ] && [ "$(cat "$run/lifecycle" 2>/dev/null || true)" = starting ]; then
 			prune_rules
 			report rolled_back
 		else
@@ -163,16 +152,18 @@ if [ -f "$run/generation" ] && [ "$(uci -q get nagi.main.enabled || true)" = 1 ]
 	trial=1
 	success=0
 	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart &&
-		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ]; then
+		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = starting ]; then
 		for _ in 1 2 3 4 5 6 7 8 9 10; do
 			sleep 1
-			[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = running ] || break
-			if ucode "$lib/update.uc" trial "$version" 2>/dev/null &&
-				grep -qE ':[Ff]21[Ee][[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null &&
-				grep -qE ':[Ff]220[[:space:]]+[0-9A-F:]+[[:space:]]+0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
-				success=1
-				break
-			fi
+			[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = starting ] || break
+			case "$(cat "$run/state" 2>/dev/null || true)" in
+				'healthy '*)
+					if ucode "$lib/update.uc" trial "$version" 2>/dev/null; then
+						success=1
+						break
+					fi
+					;;
+			esac
 		done
 	fi
 	[ "$success" = 1 ] || exit 1

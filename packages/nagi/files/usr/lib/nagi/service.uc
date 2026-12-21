@@ -2,7 +2,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import { addrinfo, SOCK_STREAM } from 'socket';
+import * as socket from 'socket';
 import { cursor } from 'uci';
 import {
 	run, baseRules, currentRules, proxyPort, socksPort, dnsPort, selectDnsPort, directDnsPort, foreignDnsPort, ip, within, require,
@@ -159,6 +159,7 @@ proxy-server ${proxy} -name outbound
 					blocked[name] = key;
 	for (let name in keys(blocked))
 		config += 'address /' + name + '/#\n';
+	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
 	return ruleCounts(cfg, rulesPath, routing, allowed, blocked);
 }
@@ -263,9 +264,22 @@ function networkState(includeRoutes) {
 	return includeRoutes ? networkFingerprint(devices, native, nativeSources) : 'ready';
 }
 
+function probeDns() {
+	const fd = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK);
+	require(fd && fd.connect({ address: '127.0.0.1', port: dnsPort }), 'SmartDNS health check failed', EX_RUNTIME);
+	const query = hexdec('4e4701000001000000000000066865616c7468046e61676907696e76616c69640000010001');
+	require(fd.send(query) == length(query), 'SmartDNS health check failed', EX_RUNTIME);
+	const ready = socket.poll(2000, [fd, socket.POLLIN]);
+	const reply = ready && (ready[0][1] & socket.POLLIN) ? fd.recv(512) : null;
+	fd.close();
+	require(reply && length(reply) >= 16 && substr(reply, 0, 2) == '\x4e\x47' &&
+		(ord(reply, 2) & 0x80) && (ord(reply, 3) & 15) == 0 && (ord(reply, 6) << 8 | ord(reply, 7)) >= 1,
+		'SmartDNS health check failed', EX_RUNTIME);
+}
+
 function resolveHost(host) {
 	const seen = {}, resolved = [];
-	for (let entry in addrinfo(host, null, { socktype: SOCK_STREAM }) ?? []) {
+	for (let entry in socket.addrinfo(host, null, { socktype: socket.SOCK_STREAM }) ?? []) {
 		const address = ip(entry?.addr?.address);
 		if (address && !seen[address]) {
 			seen[address] = true;
@@ -299,6 +313,7 @@ function prepare() {
 	const rule_counts = dnsConfig(cfg, native, server, rulesPath);
 	fs.writefile(run + '/firewall.nft', firewall(cfg, devices, native, rulesPath, resolved, nativeSources));
 	fs.writefile(run + '/rules-path', rulesPath + '\n');
+	fs.writefile(run + '/lan.nft', join(', ', map(devices.lan, (name) => sprintf('%J', name))));
 	fs.writefile(run + '/net-fingerprint', networkFingerprint(devices, native, nativeSources));
 	fs.writefile(run + '/meta.json', sprintf('%J', {
 		outbound: cfg.mode, rules: manifest.version, rules_release: manifest.release_version, rule_counts, tcp: cfg.tcp, udp: cfg.udp, ipv6: cfg.ipv6
@@ -320,6 +335,9 @@ try {
 		break;
 	case 'preflight':
 		portsFree();
+		break;
+	case 'probe-dns':
+		probeDns();
 		break;
 	case 'validate':
 		settings(uci);

@@ -12,8 +12,12 @@ const pendingLimit = 256;
 const hedgeDelay = 25;
 const directPreference = 20;
 const queryTimeout = 2500;
+const foreignFailLimit = 5;
+const foreignCooldown = 30;
+const degradedFlag = ARGV[1];
 const pending = {};
-let nextId = 0, outstanding = 0;
+let nextId = 0, outstanding = 0, seq = 0;
+let foreignFails = 0, degradedUntil = 0, probingForeign = false, wasFileDegraded = false;
 
 function readRanges(path, size) {
 	const data = fs.readfile(path);
@@ -133,6 +137,50 @@ const listener = open(selectDnsPort, true);
 const direct = open(directDnsPort, false);
 const foreign = open(foreignDnsPort, false);
 
+function validReply(data) {
+	const rcode = ord(data, 3) & 15;
+	return !(ord(data, 2) & 2) && (rcode == 0 || rcode == 3);
+}
+
+function noteForeignFail(item) {
+	if (item.countedForeign)
+		return;
+	item.countedForeign = true;
+	if (item.isProbe)
+		probingForeign = false;
+	if (foreignFails < foreignFailLimit)
+		foreignFails++;
+	if (foreignFails >= foreignFailLimit)
+		degradedUntil = clock(true)[0] + foreignCooldown;
+}
+
+function noteForeignOk(item) {
+	item.countedForeign = true;
+	foreignFails = 0;
+	degradedUntil = 0;
+	probingForeign = false;
+}
+
+function proxyBypass() {
+	const fileDegraded = !!(degradedFlag && fs.access(degradedFlag));
+	if (fileDegraded) {
+		wasFileDegraded = true;
+		return true;
+	}
+	if (wasFileDegraded) {
+		wasFileDegraded = false;
+		foreignFails = 0;
+		degradedUntil = 0;
+		probingForeign = false;
+	}
+	if (foreignFails < foreignFailLimit)
+		return false;
+	if (clock(true)[0] < degradedUntil || probingForeign)
+		return true;
+	probingForeign = true;
+	return false;
+}
+
 function errorReply(data, q, peer) {
 	const flags = chr(0x80 | (ord(data, 2) & 1), 0x82);
 	listener.send(substr(data, 0, 2) + flags + hexdec('0001000000000000') +
@@ -143,12 +191,30 @@ function finish(id, reply) {
 	const item = pending[id];
 	item.timer.cancel();
 	item.hedge?.cancel();
+	if (item.isProbe && !item.countedForeign)
+		probingForeign = false;
 	delete pending[id];
 	outstanding--;
 	if (reply)
 		listener.send(substr(item.query, 0, 2) + substr(reply, 2), 0, item.peer);
 	else
 		errorReply(item.query, item.q, item.peer);
+}
+
+function evictOldestForeign() {
+	let victimId = null, victim = null;
+	for (let id in pending) {
+		const item = pending[id];
+		if (!item.waitingDirect && item.sentForeign && (!victim || item.seq < victim.seq)) {
+			victimId = id;
+			victim = item;
+		}
+	}
+	if (!victim)
+		return false;
+	noteForeignFail(victim);
+	finish(victimId, victim.remote ?? victim.local);
+	return true;
 }
 
 function sendForeign(item) {
@@ -166,20 +232,43 @@ function receiveQuery() {
 	if (!q || ord(data, 2) & 0xf8 || q.cls != 1)
 		return;
 
-	if (outstanding >= pendingLimit) {
+	// Local liveness probe used by the DNS lease, independent of the proxy uplink.
+	if (q.type == 1 && q.key == '066865616c7468046e61676907696e76616c69640000010001') {
+		listener.send(substr(data, 0, 2) + hexdec('81800001000100000000') +
+			substr(data, 12, q.end - 12) + hexdec('c00c000100010000000000047f000001'), 0, peer);
+		return;
+	}
+	if (outstanding >= pendingLimit && !evictOldestForeign()) {
 		errorReply(data, q, peer);
 		return;
 	}
+	const bypass = proxyBypass();
+	const isProbe = !bypass && foreignFails >= foreignFailLimit;
 	while (pending[nextId])
 		nextId = (nextId + 1) & 0xffff;
 	const id = nextId;
 	nextId = (nextId + 1) & 0xffff;
 	const wire = chr(id >> 8, id & 255) + substr(data, 2);
-	const item = { query: data, q, peer, wire,
+	if (bypass) {
+		if (direct.send(wire) != length(wire)) {
+			errorReply(data, q, peer);
+			return;
+		}
+		const item = { query: data, q, peer, wire, seq: ++seq, directOnly: true, waitingDirect: true };
+		pending[id] = item;
+		outstanding++;
+		item.timer = uloop.timer(queryTimeout, () => finish(id, null));
+		return;
+	}
+	const item = { query: data, q, peer, wire, seq: ++seq, isProbe,
 		waitingDirect: ('' + q.type) in mainland && direct.send(wire) == length(wire) };
 	pending[id] = item;
 	outstanding++;
-	item.timer = uloop.timer(queryTimeout, () => finish(id, item.remote));
+	item.timer = uloop.timer(queryTimeout, () => {
+		if (item.sentForeign && !item.remote)
+			noteForeignFail(item);
+		finish(id, item.remote ?? item.local);
+	});
 	if (item.waitingDirect)
 		item.hedge = uloop.timer(hedgeDelay, () => sendForeign(item));
 	else
@@ -198,24 +287,35 @@ function receiveReply(fd, isDirect) {
 	if (isDirect) {
 		if (!item.waitingDirect)
 			return;
-		if (acceptsDirect(data, q)) {
+		if (item.directOnly || acceptsDirect(data, q)) {
 			finish(id, data);
 		} else {
+			if (validReply(data))
+				item.local = data;
 			item.waitingDirect = false;
 			if (item.remote)
 				finish(id, item.remote);
+			else if (item.foreignFailed)
+				finish(id, item.local);
 			else
 				sendForeign(item);
 		}
-	} else if (item.waitingDirect) {
-		const rcode = ord(data, 3) & 15;
-		if (item.remote || (rcode != 0 && rcode != 3) || (ord(data, 2) & 2))
-			return;
-		item.remote = data;
-		if (item.timer.remaining() > directPreference)
-			item.timer.set(directPreference);
+	} else if (!validReply(data)) {
+		noteForeignFail(item);
+		item.foreignFailed = true;
+		if (!item.waitingDirect)
+			finish(id, item.local ?? data);
 	} else {
-		finish(id, data);
+		noteForeignOk(item);
+		if (item.waitingDirect) {
+			if (item.remote)
+				return;
+			item.remote = data;
+			if (item.timer.remaining() > directPreference)
+				item.timer.set(directPreference);
+		} else {
+			finish(id, data);
+		}
 	}
 }
 

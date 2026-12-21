@@ -9,6 +9,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 INIT_SCRIPT = (REPO / 'packages/nagi/files/etc/init.d/nagi').read_text()
 WAIT_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/network-wait.sh').read_text()
+HEALTH_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/health.sh').read_text()
 UPDATE_SCRIPT = (REPO / 'packages/nagi/files/usr/lib/nagi/update.sh').read_text()
 
 
@@ -156,6 +157,7 @@ ucode() {
 				printf 'secret-curl\n' >"$RUN/curl.conf"
 				printf 'smartdns\n' >"$RUN/smartdns.conf"
 				printf 'table inet nagi {}\n' >"$RUN/firewall.nft"
+				printf '"br-lan"' >"$RUN/lan.nft"
 				printf '/usr/share/nagi/rules\n' >"$RUN/rules-path"
 				printf '{"outbound":"%s"}\n' "$out" >"$RUN/meta.json"
 				cat "$FIXTURE/fingerprint" >"$RUN/net-fingerprint" 2>/dev/null || printf '{"wan":["eth0"]}\n' >"$RUN/net-fingerprint"
@@ -221,16 +223,17 @@ class LifecycleInitTest(unittest.TestCase):
 
     def test_normal_boot_registers_runtime_instances_and_triggers(self):
         self.run_init('start')
-        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'running')
-        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'running')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
+        self.assertEqual((self.run_dir / 'status-reason').read_text().strip(), 'starting')
         self.assertTrue((self.run_dir / 'generation').is_file())
         self.assertTrue((self.run_dir / 'active').is_file())
         self.assertFalse((self.run_dir / 'wait-token').exists())
         procd = self.read_lines('procd.log')
-        self.assertIn('service:close:outbound dns dns_selector updater', procd)
+        self.assertIn('service:close:outbound dns dns_selector health updater', procd)
+        self.assertTrue(any(f'param:dns_selector:command:/usr/bin/ucode /usr/lib/nagi/dns-select.uc /usr/share/nagi/rules {self.run_dir}/proxy-degraded' == line for line in procd))
         self.assertTrue(any('trigger:raw:interface.* 3000 /etc/init.d/nagi reload interface' in line for line in procd))
         self.assertTrue(any('trigger:raw:nagi.network_ready 500 /etc/init.d/nagi recover' in line for line in procd))
-        self.assertEqual(self.read_lines('syslog.log'), ['Service: running'])
+        self.assertEqual(self.read_lines('syslog.log'), ['Service: starting'])
 
     def test_transient_network_enters_wait_and_deduplicates_events(self):
         (self.work / 'prepare.rc').write_text('10\n')
@@ -273,14 +276,14 @@ class LifecycleInitTest(unittest.TestCase):
         (self.work / 'prepare.rc').write_text('0\n')
         (self.work / 'procd.log').unlink()
         self.run_init('recover')
-        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'running')
+        self.assertEqual((self.run_dir / 'lifecycle').read_text().strip(), 'starting')
         self.assertTrue((self.run_dir / 'generation').is_file())
         self.assertFalse((self.run_dir / 'wait-token').exists())
         self.assertFalse((self.run_dir / 'wait-since').exists())
-        self.assertIn('service:close:outbound dns dns_selector updater', self.read_lines('procd.log'))
+        self.assertIn('service:close:outbound dns dns_selector health updater', self.read_lines('procd.log'))
         self.assertEqual(
             self.read_lines('syslog.log'),
-            ['Service: waiting for network (WAN device is not ready)', 'Service: network ready, running'],
+            ['Service: waiting for network (WAN device is not ready)', 'Service: network ready, starting'],
         )
 
     def test_stop_while_waiting_blocks_queued_recover_and_reloads(self):
@@ -492,7 +495,6 @@ sleep() {
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)
             run_dir = self._run_schedule(work, 'tok123', initial_due='\n')
-            self.assertEqual((work / 'kills').read_text().strip(), '-HUP 4242')
             self.assertEqual((work / 'called').read_text().strip(), 'automatic')
             self.assertGreater(int((run_dir / 'update-due').read_text().strip()), 100000)
             self.assertFalse((run_dir / 'update-due.new').exists())
@@ -501,25 +503,134 @@ sleep() {
         with tempfile.TemporaryDirectory() as d:
             work = Path(d)
             run_dir = self._run_schedule(work, 'stale')
-            self.assertFalse((work / 'kills').exists())
             self.assertFalse((work / 'called').exists())
             self.assertFalse((run_dir / 'update-due').exists())
+
+
+class HealthFaultIsolationTest(unittest.TestCase):
+    def _run_health(self, steps):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            run_dir = work / 'run'
+            run_dir.mkdir()
+            (run_dir / 'generation').write_text('tok123\n')
+            (run_dir / 'lan.nft').write_text('"br-lan"\n')
+            (work / 'steps').write_text(''.join(f'{dns_rc} {proxy_rc} {fw4} {now}\n' for dns_rc, proxy_rc, fw4, now in steps))
+            stub = r'''
+next_step() {
+	local line
+	IFS= read -r line <"$FIXTURE/steps" || line='0 0 1 0'
+	tail -n +2 "$FIXTURE/steps" >"$FIXTURE/steps.next" 2>/dev/null || true
+	mv -f "$FIXTURE/steps.next" "$FIXTURE/steps"
+	set -- $line
+	DNS_RC="$1"
+	PROXY_RC="$2"
+	FW4_OK="$3"
+	printf '%s.00 0.00\n' "$4" >"$FIXTURE/uptime"
+}
+ucode() {
+	next_step
+	return "$DNS_RC"
+}
+grep() {
+	case "$*" in
+		*/proc/net/tcp*) return 0 ;;
+	esac
+	command grep "$@"
+}
+connectivity_probe() {
+	[ "$PROXY_RC" = 0 ] && printf '204 0.120\n' && return 0
+	printf '000 5.000\n'
+	return 28
+}
+flock() { return 0; }
+nft() {
+	if [ "$1" = list ]; then
+		[ "$FW4_OK" = 1 ] && printf 'table inet fw4\n'
+		return 0
+	fi
+	local batch
+	batch="$(cat)"
+	DNS_LEASE=0
+	PROXY_LEASE=0
+	printf '%s\n' "$batch" | command grep -q 'dns_lease { 53 }' && DNS_LEASE=1
+	printf '%s\n' "$batch" | command grep -q 'proxy_lease { "br-lan" }' && PROXY_LEASE=1
+	printf '%s %s\n' "$DNS_LEASE" "$PROXY_LEASE" >"$FIXTURE/leases"
+}
+pidof() { printf '4242\n'; }
+kill() { printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"; }
+logger() { return 0; }
+sleep() {
+	local flag=0
+	[ -f "$RUN/proxy-degraded" ] && flag=1
+	printf '%s leases=%s flag=%s sleep=%s\n' "$(cat "$RUN/state")" "$(cat "$FIXTURE/leases")" "$flag" "$1" >>"$FIXTURE/trace"
+	[ -s "$FIXTURE/steps" ] || rm -f "$RUN/generation"
+}
+'''
+            body = '\n'.join(HEALTH_SCRIPT.splitlines()[1:])
+            body = body.replace('RUN=/var/run/nagi', f'RUN={run_dir}', 1)
+            body = body.replace('"$LIB/connectivity.sh" international', 'connectivity_probe', 1)
+            body = body.replace('</proc/uptime', '<"$FIXTURE/uptime"', 1)
+            subprocess.run(
+                ['sh', '-s', '--', 'tok123'],
+                input=stub + '\n' + body,
+                text=True,
+                env={**os.environ, 'FIXTURE': str(work)},
+                check=True,
+            )
+            kills = (work / 'kills').read_text().splitlines() if (work / 'kills').exists() else []
+            return (work / 'trace').read_text().splitlines(), kills
+
+    def test_proxy_blackhole_keeps_dns_lease_and_recovers_on_first_success(self):
+        trace, kills = self._run_health([
+            (0, 0, 1, 10),
+            (0, 1, 1, 20), (0, 1, 1, 26), (0, 1, 1, 32), (0, 1, 1, 38), (0, 1, 1, 44),
+            (0, 1, 1, 80),
+            (0, 0, 1, 82),
+        ])
+        self.assertEqual(kills, ['-HUP 4242'])
+        self.assertEqual(trace[0], 'healthy healthy none leases=1 1 flag=0 sleep=6')
+        for row in trace[1:6]:
+            self.assertEqual(row, 'healthy healthy none leases=1 1 flag=0 sleep=6')
+        self.assertEqual(trace[6], 'healthy degraded proxy_probe leases=1 0 flag=1 sleep=2')
+        self.assertEqual(trace[7], 'healthy healthy none leases=1 1 flag=0 sleep=6')
+
+    def test_smartdns_crash_drops_both_leases_and_sighups_on_recovery(self):
+        trace, kills = self._run_health([
+            (0, 0, 1, 10),
+            (1, 0, 1, 16),
+            (1, 0, 1, 22),
+            (0, 0, 1, 24),
+        ])
+        self.assertEqual(kills, ['-HUP 4242', '-HUP 4242'])
+        self.assertEqual(trace, [
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'degraded healthy dns_probe leases=0 0 flag=0 sleep=2',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+        ])
+
+    def test_missing_fw4_table_blocks_proxy_lease_and_sets_degraded_flag(self):
+        trace, _ = self._run_health([(0, 0, 0, 10)])
+        self.assertEqual(trace, ['healthy degraded firewall leases=1 0 flag=1 sleep=6'])
 
 
 class LuciStatusAndLogContractTest(unittest.TestCase):
     def test_rpcd_log_filter_includes_service_lifecycle_events(self):
         rpcd = (REPO / 'packages/luci-app-nagi/root/usr/share/rpcd/ucode/nagi.uc').read_text()
-        self.assertIn("nagi: (Rule update:|Service:)", rpcd)
-        for status in ('disabled', 'stopped', 'waiting_network', 'running', 'error'):
+        self.assertIn("nagi: (Health:|Rule update:|Service:)", rpcd)
+        for status in ('disabled', 'stopped', 'waiting_network', 'starting', 'healthy', 'degraded', 'error'):
             self.assertIn(f"'{status}'", rpcd)
 
-    def test_chinese_translations_cover_all_five_service_statuses(self):
+    def test_chinese_translations_cover_all_seven_service_statuses(self):
         po = (REPO / 'packages/luci-app-nagi/po/zh_Hans/nagi.po').read_text()
         expected = {
             'Disabled': '未启用',
             'Stopped': '已停止',
             'Waiting for network': '等待网络就绪',
+            'Starting': '正在启动',
             'Running': '正常运行',
+            'Degraded': '已降级',
             'Initialization failed': '初始化失败',
         }
         for msgid, msgstr in expected.items():
