@@ -119,12 +119,12 @@ setup() {
 		set_lifecycle disabled disabled "disabled"
 		return 0
 	fi
-	# procd stops the previous instances asynchronously.
-	for ready in 1 2 3 4; do
+	# procd waits up to 5s (term_timeout) before SIGKILL when stopping previous instances.
+	for ready in 1 2 3 4 5 6 7 8 9; do
 		ucode "$LIB/service.uc" preflight 2>"$RUN/error" && break
 		sleep 1
 	done
-	[ "$ready" != 4 ] || ucode "$LIB/service.uc" preflight 2>"$RUN/error" || {
+	[ "$ready" != 9 ] || ucode "$LIB/service.uc" preflight 2>"$RUN/error" || {
 		reason="$(cat "$RUN/error" 2>/dev/null || true)"
 		fail_setup "${reason:-A Nagi listener port is already in use}"
 		return 1

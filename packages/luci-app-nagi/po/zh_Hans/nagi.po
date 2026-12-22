@@ -187,11 +187,8 @@ msgstr "选择或输入设备地址"
 msgid "Loaded rule counts"
 msgstr "已加载规则条数"
 
-msgid "Mainland China IPv4 ranges"
-msgstr "大陆 IPv4 网段"
-
-msgid "Mainland China IPv6 ranges"
-msgstr "大陆 IPv6 网段"
+msgid "Mainland China IP ranges"
+msgstr "大陆 IP 网段"
 
 msgid "Direct targets"
 msgstr "直连规则"

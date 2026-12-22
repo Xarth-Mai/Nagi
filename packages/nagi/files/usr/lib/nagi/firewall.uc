@@ -52,13 +52,16 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 		script += set('proxy' + ver, kind, cidrs('proxy'), interval);
 		script += set('china' + ver, kind, china, interval);
 		for (let name in ['domain_direct', 'domain_proxy'])
-			script += set(name + ver, kind, [], 'flags timeout; timeout 120s; size 32768;');
+			script += set(name + ver, kind, [], 'flags timeout; timeout 300s; size 32768;');
 	}
 	// A link-local query must stay on its original interface even after DNAT.
 	const scoped = map(nativeDns.scoped, (server) =>
 		`\t\tmeta skuid ${nativeDns.uid} ip6 daddr ${server.address} oifname ${sprintf('%J', server.device)} meta l4proto { tcp, udp } th dport @dns_lease dnat ip6 to [${server.local}]:${dnsPort}\n`);
 	const sourceBypass = length(nativeSources) ? '\t\tiifname @proxy_lease ip saddr @native_source4 return\n' : '';
-	// DNS NAT is confined to dnsmasq's native global port-53 traffic and new tuples.
+	const ctDirect = '0x4e470001';
+	const ctProxy = '0x4e470002';
+	const directJump = 'ct mark set ' + ctDirect + ' return';
+	// Check protocol and cached ct mark before FIB/set lookups; direct flows return to fw4 for HW flow offloading.
 	script += `chain dns_output {
 		type nat hook output priority -101; policy accept;
 		meta skuid ${nativeDns.uid} ip daddr @native4 meta l4proto { tcp, udp } th dport @dns_lease redirect to :${dnsPort}
@@ -71,25 +74,30 @@ ${join('', scoped)}	}
 	}
 	chain capture {
 		type filter hook prerouting priority -90; policy accept;
-${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat fib daddr oifname @wan meta l4proto { tcp, udp } jump eligible
+${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat meta l4proto { tcp, udp } jump eligible_entry
+	}
+	chain eligible_entry {
+		meta mark & ${mask} != 0 return
+		ct mark ${ctProxy} goto divert
+		ct mark ${ctDirect} return
+		fib daddr oifname @wan goto eligible
 	}
 	chain eligible {
-		meta mark & ${mask} != 0 return
-		ip daddr @reserved4 return
-		ip6 daddr @reserved6 return
-		ip daddr @upstream4 return
-		ip6 daddr @upstream6 return
+		ip daddr @reserved4 ${directJump}
+		ip6 daddr @reserved6 ${directJump}
+		ip daddr @upstream4 ${directJump}
+		ip6 daddr @upstream6 ${directJump}
 	`;
 	if (!cfg.ipv6)
-		script += 'meta nfproto ipv6 return\n';
+		script += 'meta nfproto ipv6 ' + directJump + '\n';
 	// Everything in this chain is eligible LAN-to-WAN original traffic.
 	for (let proto in ['tcp', 'udp'])
 		script += proto + ' dport @' + proto + '_block drop\n';
 	for (let proto in ['tcp', 'udp'])
-		script += proto + ' dport != @' + proto + '_proxy return\n';
+		script += proto + ' dport != @' + proto + '_proxy ' + directJump + '\n';
 	for (let entry in [
-		['direct', 'return'], ['proxy', 'goto divert'], ['domain_proxy', 'goto divert'],
-		['domain_direct', 'return'], ['china', 'return']
+		['direct', directJump], ['proxy', 'goto divert'], ['domain_proxy', 'goto divert'],
+		['domain_direct', directJump], ['china', directJump]
 	]) {
 		const name = entry[0], action = entry[1];
 		script += 'ip daddr @' + name + '4 ' + action + '\n';
@@ -98,7 +106,7 @@ ${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status !
 	return script + `goto divert
 	}
 	chain divert {
-		meta l4proto { tcp, udp } tproxy to :${proxyPort} meta mark set (meta mark & 0x0000ffff) | ${mark} accept
+		meta l4proto { tcp, udp } ct mark set ${ctProxy} tproxy to :${proxyPort} meta mark set (meta mark & 0x0000ffff) | ${mark} accept
 	}
 }\n`;
 }

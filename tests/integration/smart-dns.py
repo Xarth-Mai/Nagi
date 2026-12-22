@@ -76,7 +76,10 @@ class Reply(socketserver.BaseRequestHandler):
                 answers.append(record(kind, bytes([len(address)]) + address.encode()))
             else:
                 answers.append(record(kind, ipaddress.ip_address(address).packed, owner))
-        reply = (query[:2] + struct.pack("!5H", 0x8180 | rcode, 1, len(answers), 0, 0)
+        flags = 0x8180 | rcode
+        if name == "truncated.test":
+            flags |= 0x0200
+        reply = (query[:2] + struct.pack("!5H", flags, 1, len(answers), 0, 0)
                  + query[12:pos + 4] + b"".join(answers))
         sock.sendto(reply, self.client_address)
 
@@ -135,6 +138,7 @@ def check():
         "negative.test": (0.01, 0, ["203.0.113.8"]),
         "alias.test": (0.01, 0, ["203.0.113.8"]),
         "text.test": (0, 0, ["remote-only"]),
+        "truncated.test": (0, 0, []),
     }
     processes = []
     with tempfile.TemporaryDirectory() as tmp, Resolver(DIRECT, direct_answers) as direct, Resolver(REMOTE, foreign_answers) as remote:
@@ -197,6 +201,13 @@ log-file /dev/null
             rcode, values, elapsed = ask("remote.test", endpoint=SELECTOR)
             assert (rcode, values) == (0, {"203.0.113.2"}) and elapsed < 0.5, (rcode, values, elapsed)
             degraded_flag.unlink()
+            rcode, values, _ = ask("text.test", kind=16, endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"remote-only"}), (rcode, values)
+
+            # Truncated UDP replies (TC=1) must pass through without tripping the foreign circuit breaker.
+            for _ in range(6):
+                rcode, _, _ = ask("truncated.test", kind=16, endpoint=SELECTOR)
+                assert rcode == 0
             rcode, values, _ = ask("text.test", kind=16, endpoint=SELECTOR)
             assert (rcode, values) == (0, {"remote-only"}), (rcode, values)
 

@@ -153,7 +153,7 @@ if [ -f "$run/generation" ] && [ "$(uci -q get nagi.main.enabled || true)" = 1 ]
 	success=0
 	if NAGI_RULES_TRIAL="$dest" /etc/init.d/nagi restart &&
 		[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = starting ]; then
-		for _ in 1 2 3 4 5 6 7 8 9 10; do
+		for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
 			sleep 1
 			[ "$(cat "$run/lifecycle" 2>/dev/null || true)" = starting ] || break
 			case "$(cat "$run/state" 2>/dev/null || true)" in

@@ -6,11 +6,18 @@ umask 077
 RUN=/var/run/nagi
 LIB=/usr/lib/nagi
 token=$1
-dns_bad=0 proxy_bad=0 proxy_fail_since=
+dns_bad=0 dns_fail_since= dns_recover_at=0
+proxy_bad=0 proxy_fail_since= proxy_next_at=0
 dns=starting proxy=starting old=
 
+uptime_now() {
+	local now _
+	read -r now _ </proc/uptime
+	printf '%s\n' "${now%%.*}"
+}
+
 probe_dns() {
-	ucode "$LIB/service.uc" probe-dns >/dev/null 2>&1
+	ucode "$LIB/probe.uc" probe-dns >/dev/null 2>&1
 }
 
 probe_proxy() {
@@ -20,6 +27,25 @@ probe_proxy() {
 		2[0-9][0-9]' '*) return 0 ;;
 	esac
 	return 1
+}
+
+recover_dns() {
+	local pids pid alive=
+	[ "$(cat "$RUN/generation" 2>/dev/null)" = "$token" ] || return 0
+	pids="$(ucode "$LIB/probe.uc" dns-pids 2>/dev/null || true)"
+	[ -n "$pids" ] || return 0
+	logger -t nagi "Health: DNS probe stalled, restarting DNS workers"
+	for pid in $pids; do
+		kill -TERM "$pid" 2>/dev/null || true
+	done
+	sleep 2
+	[ "$(cat "$RUN/generation" 2>/dev/null)" = "$token" ] || return 0
+	for pid in $pids; do
+		kill -0 "$pid" 2>/dev/null && alive="$alive $pid"
+	done
+	for pid in $alive; do
+		kill -KILL "$pid" 2>/dev/null || true
+	done
 }
 
 apply_leases() (
@@ -60,33 +86,64 @@ apply_leases() (
 
 while [ "$(cat "$RUN/generation" 2>/dev/null)" = "$token" ]; do
 	old_dns="$dns"
-	if probe_dns; then
+	dns_ok=0
+	probe_dns && dns_ok=1
+	now="$(uptime_now)"
+	start_at="$now"
+	if [ "$dns_ok" = 1 ]; then
 		dns_bad=0
+		dns_fail_since=
 		dns=healthy
 	else
-		[ "$dns_bad" -lt 2 ] && dns_bad=$((dns_bad + 1))
-		[ "$dns_bad" -ge 2 ] && dns=degraded
+		[ -n "$dns_fail_since" ] || dns_fail_since="$now"
+		dns_bad=$((dns_bad + 1))
+		# SmartDNS takes a few seconds to load rule sets on startup; keep fast failover once healthy.
+		if [ "$dns" = starting ]; then
+			[ "$dns_bad" -ge 6 ] && dns=degraded
+		elif [ "$dns_bad" -ge 2 ]; then
+			dns=degraded
+		fi
+		# Recover from silent SmartDNS event-loop deadlocks (e.g. upstream #2502) where procd sees the PID alive.
+		if [ "$dns" = degraded ] && [ "$((now - dns_fail_since))" -ge 30 ] &&
+			{ [ "$dns_recover_at" -eq 0 ] || [ "$((now - dns_recover_at))" -ge 120 ]; }; then
+			dns_recover_at="$now"
+			recover_dns
+		fi
 	fi
-	if probe_proxy; then
-		proxy_bad=0
-		proxy_fail_since=
-		proxy=healthy
-	else
-		read -r now _ </proc/uptime
-		now="${now%%.*}"
-		[ -n "$proxy_fail_since" ] || proxy_fail_since="$now"
-		[ "$proxy_bad" -lt 5 ] && proxy_bad=$((proxy_bad + 1))
-		[ "$proxy_bad" -ge 5 ] && [ "$((now - proxy_fail_since))" -ge 60 ] && proxy=degraded
-	fi
+	# Renew leases immediately after probe_dns so a slow proxy HTTPS probe never starves dns_lease.
 	apply_leases || exit 1
+	old_dns="$dns"
 	state="$(cat "$RUN/state")"
 	if [ "$state" != "$old" ]; then
 		logger -t nagi "Health: $state"
 		old="$state"
 	fi
-	if [ "$dns" = healthy ] && [ "$proxy" = healthy ]; then
-		sleep 6
-	else
-		sleep 2
+	if [ "$proxy_next_at" -eq 0 ] || [ "$now" -ge "$proxy_next_at" ]; then
+		if probe_proxy; then
+			proxy_bad=0
+			proxy_fail_since=
+			proxy=healthy
+			proxy_next_at=$((now + 30))
+		else
+			[ -n "$proxy_fail_since" ] || proxy_fail_since="$now"
+			[ "$proxy_bad" -lt 5 ] && proxy_bad=$((proxy_bad + 1))
+			[ "$proxy_bad" -ge 5 ] && [ "$((now - proxy_fail_since))" -ge 60 ] && proxy=degraded
+			proxy_next_at=$((now + 6))
+		fi
+		apply_leases || exit 1
+		state="$(cat "$RUN/state")"
+		if [ "$state" != "$old" ]; then
+			logger -t nagi "Health: $state"
+			old="$state"
+		fi
 	fi
+	if [ "$dns" = healthy ] && [ "$proxy" = healthy ]; then
+		interval=6
+	else
+		interval=2
+	fi
+	end_at="$(uptime_now)"
+	delay=$((interval - (end_at - start_at)))
+	[ "$delay" -ge 1 ] || delay=1
+	sleep "$delay"
 done

@@ -141,7 +141,8 @@ const foreign = open(foreignDnsPort, false);
 
 function validReply(data) {
 	const rcode = ord(data, 3) & 15;
-	return !(ord(data, 2) & 2) && (rcode == 0 || rcode == 3);
+	// Allow TC=1 so SmartDNS retries over TCP instead of treating truncated UDP replies as failures.
+	return rcode == 0 || rcode == 3;
 }
 
 function noteForeignFail(item) {
@@ -179,7 +180,6 @@ function proxyBypass() {
 		return false;
 	if (clock(true)[0] < degradedUntil || probingForeign)
 		return true;
-	probingForeign = true;
 	return false;
 }
 
@@ -223,6 +223,8 @@ function sendForeign(item) {
 	if (item.sentForeign)
 		return;
 	item.sentForeign = true;
+	if (item.isProbe)
+		probingForeign = true;
 	item.hedge?.cancel();
 	foreign.send(item.wire);
 }

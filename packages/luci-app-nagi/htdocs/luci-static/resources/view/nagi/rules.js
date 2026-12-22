@@ -99,7 +99,7 @@ return view.extend({
 			})
 		}, _('Check for updates'));
 		const counters = [
-			['china-ipv4', _('Mainland China IPv4 ranges')], ['china-ipv6', _('Mainland China IPv6 ranges')],
+			['china-ip', _('Mainland China IP ranges')],
 			['direct', _('Direct targets')], ['proxy', _('Proxy targets')], ['block', _('Block rules')]
 		].map(([key, title]) => [key, E('dt', {}, title), E('dd')]);
 		let previous = initial;

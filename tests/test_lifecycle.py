@@ -460,7 +460,10 @@ grep() {
 	command grep "$@"
 }
 pidof() { printf '4242\n'; }
-kill() { printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"; }
+kill() {
+	if [ "$1" = -0 ]; then return 0; fi
+	printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"
+}
 uci() {
 	case "$*" in
 		*auto_update*) printf '1\n' ;;
@@ -531,6 +534,10 @@ next_step() {
 	printf '%s.00 0.00\n' "$4" >"$FIXTURE/uptime"
 }
 ucode() {
+	if [ "$2" = dns-pids ]; then
+		printf '1111\n2222\n'
+		return 0
+	fi
 	next_step
 	return "$DNS_RC"
 }
@@ -541,6 +548,7 @@ grep() {
 	command grep "$@"
 }
 connectivity_probe() {
+	printf 'probe\n' >>"$FIXTURE/probes"
 	[ "$PROXY_RC" = 0 ] && printf '204 0.120\n' && return 0
 	printf '000 5.000\n'
 	return 28
@@ -560,7 +568,10 @@ nft() {
 	printf '%s %s\n' "$DNS_LEASE" "$PROXY_LEASE" >"$FIXTURE/leases"
 }
 pidof() { printf '4242\n'; }
-kill() { printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"; }
+kill() {
+	if [ "$1" = -0 ]; then return 0; fi
+	printf '%s %s\n' "$1" "$2" >>"$FIXTURE/kills"
+}
 logger() { return 0; }
 sleep() {
 	local flag=0
@@ -572,6 +583,8 @@ sleep() {
             body = '\n'.join(HEALTH_SCRIPT.splitlines()[1:])
             body = body.replace('RUN=/var/run/nagi', f'RUN={run_dir}', 1)
             body = body.replace('"$LIB/connectivity.sh" international', 'connectivity_probe', 1)
+            body = body.replace('ucode "$LIB/probe.uc" probe-dns', 'ucode "$LIB/service.uc" probe-dns', 1)
+            body = body.replace('ucode "$LIB/probe.uc" dns-pids', 'ucode "$LIB/service.uc" dns-pids', 1)
             body = body.replace('</proc/uptime', '<"$FIXTURE/uptime"', 1)
             subprocess.run(
                 ['sh', '-s', '--', 'tok123'],
@@ -581,14 +594,15 @@ sleep() {
                 check=True,
             )
             kills = (work / 'kills').read_text().splitlines() if (work / 'kills').exists() else []
-            return (work / 'trace').read_text().splitlines(), kills
+            probes = len((work / 'probes').read_text().splitlines()) if (work / 'probes').exists() else 0
+            return (work / 'trace').read_text().splitlines(), kills, probes
 
     def test_proxy_blackhole_keeps_dns_lease_and_recovers_on_first_success(self):
-        trace, kills = self._run_health([
+        trace, kills, _ = self._run_health([
             (0, 0, 1, 10),
-            (0, 1, 1, 20), (0, 1, 1, 26), (0, 1, 1, 32), (0, 1, 1, 38), (0, 1, 1, 44),
-            (0, 1, 1, 80),
-            (0, 0, 1, 82),
+            (0, 1, 1, 40), (0, 1, 1, 46), (0, 1, 1, 52), (0, 1, 1, 58), (0, 1, 1, 64),
+            (0, 1, 1, 100),
+            (0, 0, 1, 106),
         ])
         self.assertEqual(kills, ['-HUP 4242'])
         self.assertEqual(trace[0], 'healthy healthy none leases=1 1 flag=0 sleep=6')
@@ -597,8 +611,27 @@ sleep() {
         self.assertEqual(trace[6], 'healthy degraded proxy_probe leases=1 0 flag=1 sleep=2')
         self.assertEqual(trace[7], 'healthy healthy none leases=1 1 flag=0 sleep=6')
 
+    def test_proxy_probe_decoupled_while_healthy(self):
+        trace, _, probes = self._run_health([
+            (0, 0, 1, 10),
+            (0, 1, 1, 20),  # skipped because proxy_next_at=40
+            (0, 1, 1, 35),  # skipped because proxy_next_at=40
+            (0, 1, 1, 40),  # runs (1st failure, still healthy)
+        ])
+        self.assertEqual(probes, 2)
+        self.assertEqual(trace, [
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+        ])
+
+    def test_preflight_waits_past_procd_term_timeout(self):
+        self.assertIn('for ready in 1 2 3 4 5 6 7 8 9; do', INIT_SCRIPT)
+        self.assertIn('[ "$ready" != 9 ]', INIT_SCRIPT)
+
     def test_smartdns_crash_drops_both_leases_and_sighups_on_recovery(self):
-        trace, kills = self._run_health([
+        trace, kills, _ = self._run_health([
             (0, 0, 1, 10),
             (1, 0, 1, 16),
             (1, 0, 1, 22),
@@ -613,8 +646,38 @@ sleep() {
         ])
 
     def test_missing_fw4_table_blocks_proxy_lease_and_sets_degraded_flag(self):
-        trace, _ = self._run_health([(0, 0, 0, 10)])
+        trace, _, _ = self._run_health([(0, 0, 0, 10)])
         self.assertEqual(trace, ['healthy degraded firewall leases=1 0 flag=1 sleep=6'])
+
+    def test_startup_dns_grace_avoids_spurious_degraded_log(self):
+        trace, kills, _ = self._run_health([
+            (1, 0, 1, 10),
+            (1, 0, 1, 12),
+            (0, 0, 1, 14),
+        ])
+        self.assertEqual(kills, ['-HUP 4242'])
+        self.assertEqual(trace, [
+            'starting healthy none leases=0 0 flag=0 sleep=2',
+            'starting healthy none leases=0 0 flag=0 sleep=2',
+            'healthy healthy none leases=1 1 flag=0 sleep=6',
+        ])
+
+    def test_persistent_dns_stall_restarts_dns_workers_with_cooldown(self):
+        trace, kills, _ = self._run_health([
+            (0, 0, 1, 10),
+            (1, 0, 1, 16),
+            (1, 0, 1, 20),
+            (1, 0, 1, 46),
+            (1, 0, 1, 100),
+            (1, 0, 1, 170),
+            (0, 0, 1, 172),
+        ])
+        self.assertEqual(trace[2], 'degraded healthy dns_probe leases=0 0 flag=0 sleep=2')
+        self.assertEqual(trace[-1], 'healthy healthy none leases=1 1 flag=0 sleep=6')
+        self.assertEqual(kills, ['-HUP 4242',
+                                 '-TERM 1111', '-TERM 2222', '-KILL 1111', '-KILL 2222',
+                                 '-TERM 1111', '-TERM 2222', '-KILL 1111', '-KILL 2222',
+                                 '-HUP 4242'])
 
 
 class LuciStatusAndLogContractTest(unittest.TestCase):

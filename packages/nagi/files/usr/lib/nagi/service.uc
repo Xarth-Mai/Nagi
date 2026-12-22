@@ -17,72 +17,32 @@ function lines(path) {
 	return filter(split(fs.readfile(path) ?? '', '\n'), length);
 }
 
-function bareDomain(entry) {
-	return (substr(entry, 0, 2) == '-.' || substr(entry, 0, 2) == '*.') ? substr(entry, 2) : entry;
-}
-
-function coveredBy(entry, parents) {
-	if (!length(parents))
-		return false;
-	const name = bareDomain(entry);
+function coveredBy(name, parents) {
 	for (let parent in parents)
 		if (within(name, parent))
 			return true;
 	return false;
 }
 
+function countLines(path) {
+	if (!fs.access(path))
+		return 0;
+	return +trim(readCommand('wc -l < ' + path));
+}
+
 function filterRuleFile(src, dst, excluded) {
 	if (!length(excluded))
 		return { path: src, count: countLines(src) };
-	const reader = fs.open(src, 'r');
-	if (!reader)
-		require(false, 'Cannot prepare filtered rules', EX_RUNTIME);
-	const writer = fs.open(dst, 'w');
-	if (!writer) {
-		reader.close();
-		require(false, 'Cannot prepare filtered rules', EX_RUNTIME);
-	}
-	let count = 0, line;
-	while ((line = reader.read('line')) != null) {
-		const value = trim(line);
-		if (!value || coveredBy(value, excluded))
-			continue;
-		writer.write(value + '\n');
-		count++;
-	}
-	reader.close();
-	writer.close();
-	return { path: dst, count };
-}
-
-function countLines(path) {
-	const file = fs.open(path, 'r');
-	if (!file)
-		return 0;
-	let count = 0, line;
-	while ((line = file.read('line')) != null)
-		if (trim(line))
-			count++;
-	file.close();
-	return count;
-}
-
-function countChinaRanges(rulesPath) {
-	const file = fs.open(rulesPath + '/china-ip.txt', 'r');
-	if (!file)
-		return { 'china-ipv4': 0, 'china-ipv6': 0 };
-	let v4 = 0, v6 = 0, line;
-	while ((line = file.read('line')) != null) {
-		const value = trim(line);
-		if (!value)
-			continue;
-		if (index(value, ':') >= 0)
-			v6++;
-		else
-			v4++;
-	}
-	file.close();
-	return { 'china-ipv4': v4, 'china-ipv6': v6 };
+	const names = join('|', map(excluded, (d) => replace(d, /\./g, '\\.')));
+	const pattern = '^(-\\.|\\*\\.)?(.+\\.)?(' + names + ')$';
+	// Check with grep first so non-overlapping custom domains avoid copying megabytes into tmpfs.
+	const hit = system("LC_ALL=C grep -qE '" + pattern + "' " + src);
+	require(hit == 0 || hit == 1, 'Cannot prepare filtered rules', EX_RUNTIME);
+	if (hit == 1)
+		return { path: src, count: countLines(src) };
+	const rc = system("LC_ALL=C grep -Ev '" + pattern + "' " + src + ' > ' + dst);
+	require(rc == 0 || rc == 1, 'Cannot prepare filtered rules', EX_RUNTIME);
+	return { path: dst, count: countLines(dst) };
 }
 
 function listener(cfg, server) {
@@ -142,11 +102,14 @@ audit-enable no
 log-file /dev/null
 log-level error
 dualstack-ip-selection no
-prefetch-domain no
-serve-expired no
-rr-ttl-max 60
-rr-ttl-min 0
-speed-check-mode none
+prefetch-domain yes
+serve-expired yes
+serve-expired-ttl 3600
+serve-expired-reply-ttl 3
+rr-ttl-max 300
+rr-ttl-min 60
+rr-ttl-reply-max 60
+speed-check-mode ping
 nftset-timeout yes
 ca-file /etc/ssl/certs/ca-certificates.crt
 proxy-server ${proxy} -name outbound
@@ -166,7 +129,7 @@ proxy-server ${proxy} -name outbound
 		config += 'server-https ' + server + ' -proxy outbound -group foreign -exclude-default-group\n';
 
 	const toIP = (tag) => '#4:inet#nagi#domain_' + tag + '4,#6:inet#nagi#domain_' + tag + '6';
-	const domestic = ' -nameserver direct -speed-check-mode ping,tcp:443 -nftset ' + toIP('direct');
+	const domestic = ' -nameserver direct -speed-check-mode ping -nftset ' + toIP('direct');
 	const foreign = ' -nameserver foreign -speed-check-mode none -nftset ' + toIP('proxy');
 	const userDirect = keys(cfg.direct.domains);
 	const userProxy = keys(cfg.proxy.domains);
@@ -198,10 +161,8 @@ proxy-server ${proxy} -name outbound
 		config += 'address /' + cfg.server + '/-\n';
 	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
-	const chinaCounts = countChinaRanges(rulesPath);
 	return {
-		'china-ipv4': chinaCounts['china-ipv4'],
-		'china-ipv6': chinaCounts['china-ipv6'],
+		'china-ip': countLines(rulesPath + '/china-ip.txt'),
 		direct: directSet.count + length(userDirect) + length(cfg.direct.ranges),
 		proxy: proxySet.count + length(userProxy) + length(cfg.proxy.ranges),
 		block: blockSet.count + length(userBlock)
@@ -308,19 +269,6 @@ function networkState(includeRoutes) {
 	return includeRoutes ? networkFingerprint(devices, native, nativeSources) : 'ready';
 }
 
-function probeDns() {
-	const fd = socket.create(socket.AF_INET, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK);
-	require(fd && fd.connect({ address: '127.0.0.1', port: dnsPort }), 'SmartDNS health check failed', EX_RUNTIME);
-	const query = hexdec('4e4701000001000000000000066865616c7468046e61676907696e76616c69640000010001');
-	require(fd.send(query) == length(query), 'SmartDNS health check failed', EX_RUNTIME);
-	const ready = socket.poll(2000, [fd, socket.POLLIN]);
-	const reply = ready && (ready[0][1] & socket.POLLIN) ? fd.recv(512) : null;
-	fd.close();
-	require(reply && length(reply) >= 16 && substr(reply, 0, 2) == '\x4e\x47' &&
-		(ord(reply, 2) & 0x80) && (ord(reply, 3) & 15) == 0 && (ord(reply, 6) << 8 | ord(reply, 7)) >= 1,
-		'SmartDNS health check failed', EX_RUNTIME);
-}
-
 function resolveHost(host) {
 	const seen = {}, resolved = [];
 	for (let entry in socket.addrinfo(host, null, { socktype: socket.SOCK_STREAM }) ?? []) {
@@ -379,9 +327,6 @@ try {
 		break;
 	case 'preflight':
 		portsFree();
-		break;
-	case 'probe-dns':
-		probeDns();
 		break;
 	case 'validate':
 		settings(uci);
