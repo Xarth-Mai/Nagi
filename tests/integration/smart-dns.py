@@ -125,6 +125,7 @@ def check():
         "negative.test": (0.08, 3, []),
         "alias.test": (0.08, 0, ["223.5.5.7"]),
         "text.test": (0, 0, ["direct-fallback"]),
+        "text-fallback.test": (0, 0, ["direct-txt"]),
         "unusable.test": (0, 0, ["203.0.113.3"]),
         "blackhole.test": (0, 0, ["203.0.113.4"]),
     }
@@ -149,8 +150,8 @@ def check():
         conf = work / "smartdns.conf"
         conf.write_text(f"""bind 127.0.0.1:61984
 bind-tcp 127.0.0.1:61984
-bind 127.0.0.1:61986 -group direct -no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check
-bind 127.0.0.1:61987 -group foreign -no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check
+bind 127.0.0.1:61986 -group direct -no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check -no-cache
+bind 127.0.0.1:61987 -group foreign -no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check -no-cache
 server 127.0.0.1:61985
 server 127.0.0.1:{DIRECT} -group direct -exclude-default-group
 server 127.0.0.1:{REMOTE} -group foreign -exclude-default-group
@@ -193,6 +194,9 @@ log-file /dev/null
             assert "blocked.test" not in direct.queries and "blocked.test" not in remote.queries
             rcode, values, _ = ask("unusable.test", endpoint=SELECTOR)
             assert (rcode, values) == (0, {"203.0.113.3"}), (rcode, values)
+            # Non-A/AAAA unmatched query falls back to direct when foreign times out instead of returning SERVFAIL.
+            rcode, values, _ = ask("text-fallback.test", kind=16, endpoint=SELECTOR)
+            assert (rcode, values) == (0, {"direct-txt"}), (rcode, values)
 
             # Active proxy-degraded flag routes unmatched A and TXT straight to direct without foreign delay.
             degraded_flag.touch()

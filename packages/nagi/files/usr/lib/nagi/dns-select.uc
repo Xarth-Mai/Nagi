@@ -12,8 +12,8 @@ const pendingLimit = 256;
 const hedgeDelay = 25;
 const directPreference = 20;
 const queryTimeout = 2500;
-const foreignFailLimit = 5;
-const foreignCooldown = 30;
+const foreignFailLimit = 3;
+const foreignCooldown = 10;
 const degradedFlag = ARGV[1];
 const pending = {};
 let nextId = 0, outstanding = 0, seq = 0;
@@ -219,6 +219,18 @@ function evictOldestForeign() {
 	return true;
 }
 
+function fallbackDirect(item) {
+	if (item.waitingDirect || item.triedDirect || item.local)
+		return false;
+	item.triedDirect = true;
+	if (direct.send(item.wire) != length(item.wire))
+		return false;
+	item.directOnly = true;
+	item.waitingDirect = true;
+	item.timer.set(1000);
+	return true;
+}
+
 function sendForeign(item) {
 	if (item.sentForeign)
 		return;
@@ -264,13 +276,15 @@ function receiveQuery() {
 		item.timer = uloop.timer(queryTimeout, () => finish(id, null));
 		return;
 	}
-	const item = { query: data, q, peer, wire, seq: ++seq, isProbe,
-		waitingDirect: ('' + q.type) in mainland && direct.send(wire) == length(wire) };
+	const waitingDirect = ('' + q.type) in mainland && direct.send(wire) == length(wire);
+	const item = { query: data, q, peer, wire, seq: ++seq, isProbe, waitingDirect, triedDirect: waitingDirect };
 	pending[id] = item;
 	outstanding++;
 	item.timer = uloop.timer(queryTimeout, () => {
 		if (item.sentForeign && !item.remote)
 			noteForeignFail(item);
+		if (!item.remote && !item.local && fallbackDirect(item))
+			return;
 		finish(id, item.remote ?? item.local);
 	});
 	if (item.waitingDirect)
@@ -307,8 +321,11 @@ function receiveReply(fd, isDirect) {
 	} else if (!validReply(data)) {
 		noteForeignFail(item);
 		item.foreignFailed = true;
-		if (!item.waitingDirect)
+		if (!item.waitingDirect) {
+			if (!item.local && fallbackDirect(item))
+				return;
 			finish(id, item.local ?? data);
+		}
 	} else {
 		noteForeignOk(item);
 		if (item.waitingDirect) {

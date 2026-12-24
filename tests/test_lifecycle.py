@@ -562,10 +562,12 @@ nft() {
 	local batch
 	batch="$(cat)"
 	DNS_LEASE=0
+	LAN_LEASE=0
 	PROXY_LEASE=0
 	printf '%s\n' "$batch" | command grep -q 'dns_lease { 53 }' && DNS_LEASE=1
+	printf '%s\n' "$batch" | command grep -q 'lan_lease { "br-lan" }' && LAN_LEASE=1
 	printf '%s\n' "$batch" | command grep -q 'proxy_lease { "br-lan" }' && PROXY_LEASE=1
-	printf '%s %s\n' "$DNS_LEASE" "$PROXY_LEASE" >"$FIXTURE/leases"
+	printf '%s %s %s\n' "$DNS_LEASE" "$LAN_LEASE" "$PROXY_LEASE" >"$FIXTURE/leases"
 }
 pidof() { printf '4242\n'; }
 kill() {
@@ -600,37 +602,50 @@ sleep() {
     def test_proxy_blackhole_keeps_dns_lease_and_recovers_on_first_success(self):
         trace, kills, _ = self._run_health([
             (0, 0, 1, 10),
-            (0, 1, 1, 40), (0, 1, 1, 46), (0, 1, 1, 52), (0, 1, 1, 58), (0, 1, 1, 64),
-            (0, 1, 1, 100),
-            (0, 0, 1, 106),
+            (0, 1, 1, 30), (0, 1, 1, 35),
+            (0, 1, 1, 40),
+            (0, 0, 1, 45),
         ])
         self.assertEqual(kills, ['-HUP 4242'])
-        self.assertEqual(trace[0], 'healthy healthy none leases=1 1 flag=0 sleep=6')
-        for row in trace[1:6]:
-            self.assertEqual(row, 'healthy healthy none leases=1 1 flag=0 sleep=6')
-        self.assertEqual(trace[6], 'healthy degraded proxy_probe leases=1 0 flag=1 sleep=2')
-        self.assertEqual(trace[7], 'healthy healthy none leases=1 1 flag=0 sleep=6')
+        self.assertEqual(trace[0], 'healthy healthy none leases=1 1 1 flag=0 sleep=6')
+        for row in trace[1:3]:
+            self.assertEqual(row, 'healthy healthy none leases=1 1 1 flag=0 sleep=6')
+        # Proxy degradation drops unmatched proxy_lease while keeping lan_lease active so explicit proxy targets never leak direct.
+        self.assertEqual(trace[3], 'healthy degraded proxy_probe leases=1 1 0 flag=1 sleep=2')
+        self.assertEqual(trace[4], 'healthy healthy none leases=1 1 1 flag=0 sleep=6')
+
+    def test_startup_proxy_outage_keeps_lan_lease_active_for_explicit_proxy(self):
+        trace, kills, _ = self._run_health([
+            (0, 1, 1, 10), (0, 1, 1, 15),
+            (0, 1, 1, 20),
+            (0, 0, 1, 25),
+        ])
+        self.assertEqual(kills, ['-HUP 4242'])
+        for row in trace[:2]:
+            self.assertEqual(row, 'healthy starting none leases=1 1 0 flag=0 sleep=2')
+        self.assertEqual(trace[2], 'healthy degraded proxy_probe leases=1 1 0 flag=1 sleep=2')
+        self.assertEqual(trace[3], 'healthy healthy none leases=1 1 1 flag=0 sleep=6')
 
     def test_proxy_probe_decoupled_while_healthy(self):
         trace, _, probes = self._run_health([
             (0, 0, 1, 10),
-            (0, 1, 1, 20),  # skipped because proxy_next_at=40
-            (0, 1, 1, 35),  # skipped because proxy_next_at=40
-            (0, 1, 1, 40),  # runs (1st failure, still healthy)
+            (0, 1, 1, 20),  # skipped because proxy_next_at=30
+            (0, 1, 1, 28),  # skipped because proxy_next_at=30
+            (0, 1, 1, 30),  # runs (1st failure, still healthy)
         ])
         self.assertEqual(probes, 2)
         self.assertEqual(trace, [
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
         ])
 
     def test_preflight_waits_past_procd_term_timeout(self):
         self.assertIn('for ready in 1 2 3 4 5 6 7 8 9; do', INIT_SCRIPT)
         self.assertIn('[ "$ready" != 9 ]', INIT_SCRIPT)
 
-    def test_smartdns_crash_drops_both_leases_and_sighups_on_recovery(self):
+    def test_smartdns_crash_drops_dns_and_unmatched_leases_while_keeping_lan_lease(self):
         trace, kills, _ = self._run_health([
             (0, 0, 1, 10),
             (1, 0, 1, 16),
@@ -639,15 +654,15 @@ sleep() {
         ])
         self.assertEqual(kills, ['-HUP 4242', '-HUP 4242'])
         self.assertEqual(trace, [
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
-            'degraded healthy dns_probe leases=0 0 flag=0 sleep=2',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
+            'degraded healthy dns_probe leases=0 1 0 flag=0 sleep=2',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
         ])
 
-    def test_missing_fw4_table_blocks_proxy_lease_and_sets_degraded_flag(self):
+    def test_missing_fw4_table_blocks_lan_and_proxy_leases_and_sets_degraded_flag(self):
         trace, _, _ = self._run_health([(0, 0, 0, 10)])
-        self.assertEqual(trace, ['healthy degraded firewall leases=1 0 flag=1 sleep=6'])
+        self.assertEqual(trace, ['healthy degraded firewall leases=1 0 0 flag=1 sleep=6'])
 
     def test_startup_dns_grace_avoids_spurious_degraded_log(self):
         trace, kills, _ = self._run_health([
@@ -657,9 +672,9 @@ sleep() {
         ])
         self.assertEqual(kills, ['-HUP 4242'])
         self.assertEqual(trace, [
-            'starting healthy none leases=0 0 flag=0 sleep=2',
-            'starting healthy none leases=0 0 flag=0 sleep=2',
-            'healthy healthy none leases=1 1 flag=0 sleep=6',
+            'starting healthy none leases=0 1 0 flag=0 sleep=2',
+            'starting healthy none leases=0 1 0 flag=0 sleep=2',
+            'healthy healthy none leases=1 1 1 flag=0 sleep=6',
         ])
 
     def test_persistent_dns_stall_restarts_dns_workers_with_cooldown(self):
@@ -672,12 +687,34 @@ sleep() {
             (1, 0, 1, 170),
             (0, 0, 1, 172),
         ])
-        self.assertEqual(trace[2], 'degraded healthy dns_probe leases=0 0 flag=0 sleep=2')
-        self.assertEqual(trace[-1], 'healthy healthy none leases=1 1 flag=0 sleep=6')
+        self.assertEqual(trace[2], 'degraded healthy dns_probe leases=0 1 0 flag=0 sleep=2')
+        self.assertEqual(trace[-1], 'healthy healthy none leases=1 1 1 flag=0 sleep=6')
         self.assertEqual(kills, ['-HUP 4242',
                                  '-TERM 1111', '-TERM 2222', '-KILL 1111', '-KILL 2222',
                                  '-TERM 1111', '-TERM 2222', '-KILL 1111', '-KILL 2222',
                                  '-HUP 4242'])
+
+    def test_anti_leak_and_latency_config_contracts(self):
+        fw = (REPO / 'packages/nagi/files/usr/lib/nagi/firewall.uc').read_text()
+        svc = (REPO / 'packages/nagi/files/usr/lib/nagi/service.uc').read_text()
+        self.assertIn("set('lan_lease'", fw)
+        self.assertIn("timeout 3600s; size 32768;", fw)
+        self.assertIn("iifname @lan_lease ct direction original", fw)
+        self.assertIn("iifname @proxy_lease goto divert", fw)
+        self.assertIn("meta l4proto tcp reject with tcp reset", fw)
+        self.assertIn("speed-check-mode none", svc)
+        self.assertIn("response-mode fastest-response", svc)
+        self.assertIn("nftset-timeout no", svc)
+        self.assertNotIn("speed-check-mode ping", svc)
+        self.assertIn("no_delay: true", svc)
+        self.assertIn("keep_alive: 15", svc)
+        self.assertIn("connect-timeout: 5000", svc)
+        self.assertIn("-no-speed-check -no-cache", svc)
+        self.assertIn("'/ -address - -nameserver direct -speed-check-mode none\\n'", svc)
+        sel = (REPO / 'packages/nagi/files/usr/lib/nagi/dns-select.uc').read_text()
+        self.assertIn("const foreignFailLimit = 3;", sel)
+        self.assertIn("const foreignCooldown = 10;", sel)
+        self.assertIn("function fallbackDirect(", sel)
 
 
 class LuciStatusAndLogContractTest(unittest.TestCase):
@@ -701,3 +738,5 @@ class LuciStatusAndLogContractTest(unittest.TestCase):
         for msgid, msgstr in expected.items():
             pattern = rf'msgid "{re.escape(msgid)}"\nmsgstr "{re.escape(msgstr)}"'
             self.assertRegex(po, pattern)
+        self.assertIn('msgid "Proxy node is degraded. Explicit proxy targets still attempt forwarding; unmatched traffic falls back to direct."', po)
+        self.assertIn('msgid "SmartDNS is recovering. Explicit proxy targets still attempt forwarding; DNS temporarily uses native resolvers."', po)

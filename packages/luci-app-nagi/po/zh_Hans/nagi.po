@@ -199,6 +199,12 @@ msgstr "代理规则"
 msgid "Proxy health check failed"
 msgstr "代理健康检查失败"
 
+msgid "Proxy node is degraded. Explicit proxy targets still attempt forwarding; unmatched traffic falls back to direct."
+msgstr "代理节点异常。明确指定代理的目标仍会尝试转发，不会直连泄露；未匹配流量暂回退直连。"
+
+msgid "SmartDNS is recovering. Explicit proxy targets still attempt forwarding; DNS temporarily uses native resolvers."
+msgstr "DNS 正在恢复。明确指定代理的目标仍会尝试转发；DNS 暂由原生解析接管。"
+
 msgid "Transparent proxy is inactive. Traffic is using the direct connection."
 msgstr "透明代理暂未接管，当前使用直连。"
 

@@ -275,6 +275,8 @@ UCI
 	health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
 	[ -n "$health_pid" ]
 	kill -STOP "$health_pid"
+	nft flush set inet nagi lan_lease
+	nft add element inet nagi lan_lease '{ "nagil" timeout 60s }'
 	nft flush set inet nagi proxy_lease
 	nft add element inet nagi proxy_lease '{ "nagil" timeout 60s }'
 	# The default proxy scope excludes 8082; UDP 443 is blocked even on an otherwise direct target.
@@ -292,7 +294,14 @@ UCI
 	ip -4 route get 200.30.1.4 from 172.29.1.66 iif nagil | grep 'via 200.30.1.2 dev nagiw table 166'
 	ip -4 route get 200.30.1.4 from 172.29.1.77 iif nagil | grep 'via 172.30.177.2 dev nagib table 177'
 	echo 'Pinned IPv4 clients kept their own WAN routes while other clients were proxied'
+	# Degraded proxy (empty proxy_lease, active lan_lease) still forwards explicit proxy targets and falls back unmatched traffic.
 	nft flush set inet nagi proxy_lease
+	nft add element inet nagi domain_proxy4 '{ 200.30.1.4 }'
+	check tcp 200.30.1.4 200.30.1.2
+	nft delete element inet nagi domain_proxy4 '{ 200.30.1.4 }'
+	check tcp 200.30.1.4 172.29.1.2
+	nft flush set inet nagi lan_lease
+	nft add element inet nagi lan_lease '{ "nagil" timeout 1s }'
 	nft add element inet nagi proxy_lease '{ "nagil" timeout 1s }'
 	sleep 2
 	check udp 200.30.1.4 172.29.1.2 '' 443
@@ -334,6 +343,8 @@ test "$(jsonfilter -i /var/run/nagi/meta.json -e '@.udp')" = false
 ! grep -q '^udp:' /var/run/nagi/core.yaml
 health_pid="$(ubus call service list '{"name":"nagi"}' | jsonfilter -e '@.nagi.instances.health.pid')"
 kill -STOP "$health_pid"
+nft flush set inet nagi lan_lease
+nft add element inet nagi lan_lease '{ "nagil" timeout 45s }'
 nft flush set inet nagi proxy_lease
 nft add element inet nagi proxy_lease '{ "nagil" timeout 45s }'
 check tcp 200.30.1.4 200.30.1.2 '' 8082

@@ -51,17 +51,22 @@ recover_dns() {
 apply_leases() (
 	flock -x 9 || exit 1
 	[ "$(cat "$RUN/generation" 2>/dev/null)" = "$token" ] || exit 1
-	local wanted_proxy="$proxy" reason=none
-	if [ "$wanted_proxy" = healthy ] && ! nft list tables inet 2>/dev/null | grep -Fxq 'table inet fw4'; then
+	local wanted_proxy="$proxy" reason=none fw4_ok=1 lan
+	if ! nft list tables inet 2>/dev/null | grep -Fxq 'table inet fw4'; then
+		fw4_ok=0
 		wanted_proxy=degraded
 		reason=firewall
 	fi
+	lan="$(cat "$RUN/lan.nft")"
 	{
 		echo 'flush set inet nagi dns_lease'
+		echo 'flush set inet nagi lan_lease'
 		echo 'flush set inet nagi proxy_lease'
 		[ "$dns" = healthy ] && echo 'add element inet nagi dns_lease { 53 }'
-		[ "$dns" = healthy ] && [ "$wanted_proxy" = healthy ] &&
-			printf 'add element inet nagi proxy_lease { %s }\n' "$(cat "$RUN/lan.nft")"
+		# Keep lan_lease active regardless of proxy health so explicit proxy targets never leak direct.
+		[ "$fw4_ok" = 1 ] && printf 'add element inet nagi lan_lease { %s }\n' "$lan"
+		[ "$fw4_ok" = 1 ] && [ "$dns" = healthy ] && [ "$wanted_proxy" = healthy ] &&
+			printf 'add element inet nagi proxy_lease { %s }\n' "$lan"
 	} | nft -f - 2>/dev/null || exit 1
 	if [ "$wanted_proxy" = degraded ]; then
 		: > "$RUN/proxy-degraded"
@@ -123,12 +128,12 @@ while [ "$(cat "$RUN/generation" 2>/dev/null)" = "$token" ]; do
 			proxy_bad=0
 			proxy_fail_since=
 			proxy=healthy
-			proxy_next_at=$((now + 30))
+			proxy_next_at=$((now + 20))
 		else
 			[ -n "$proxy_fail_since" ] || proxy_fail_since="$now"
-			[ "$proxy_bad" -lt 5 ] && proxy_bad=$((proxy_bad + 1))
-			[ "$proxy_bad" -ge 5 ] && [ "$((now - proxy_fail_since))" -ge 60 ] && proxy=degraded
-			proxy_next_at=$((now + 6))
+			[ "$proxy_bad" -lt 3 ] && proxy_bad=$((proxy_bad + 1))
+			[ "$proxy_bad" -ge 3 ] && [ "$((now - proxy_fail_since))" -ge 10 ] && proxy=degraded
+			proxy_next_at=$((now + 5))
 		fi
 		apply_leases || exit 1
 		state="$(cat "$RUN/state")"

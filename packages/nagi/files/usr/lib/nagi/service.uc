@@ -52,6 +52,8 @@ function listener(cfg, server) {
 		const object = {
 			server, server_port: cfg.port, password: cfg.password, method: cfg.method, mode,
 			fast_open: cfg.method != 'none' && cfg.method != 'plain',
+			no_delay: true,
+			keep_alive: 15,
 			locals: [
 				{ local_address: '::', local_port: proxyPort, protocol: 'redir', mode, tcp_redir: 'tproxy', udp_redir: 'tproxy' },
 				{ local_address: '127.0.0.1', local_port: socksPort, protocol: 'socks', mode: 'tcp_only' }
@@ -78,6 +80,9 @@ socks5:
   port: ${proxyPort}
   address: '::'
 `;
+		config += `misc:
+  connect-timeout: 5000
+`;
 		fs.writefile(run + '/core.yaml', config);
 	}
 }
@@ -88,7 +93,7 @@ function dnsConfig(cfg, native, server, rulesPath) {
 	const curl = sprintf('proxy = %J\nurl = %J\n', 'socks5h://' + socks, cfg.probeUrl);
 	fs.writefile(run + '/curl.conf', curl);
 
-	const isolated = '-no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check';
+	const isolated = '-no-rule-nameserver -no-rule-addr -no-rule-ipset -no-speed-check -no-cache';
 	let config = `bind 127.0.0.1:${dnsPort}
 bind-tcp 127.0.0.1:${dnsPort}
 bind [::1]:${dnsPort}
@@ -109,8 +114,9 @@ serve-expired-reply-ttl 3
 rr-ttl-max 300
 rr-ttl-min 60
 rr-ttl-reply-max 60
-speed-check-mode ping
-nftset-timeout yes
+speed-check-mode none
+response-mode fastest-response
+nftset-timeout no
 ca-file /etc/ssl/certs/ca-certificates.crt
 proxy-server ${proxy} -name outbound
 `;
@@ -129,7 +135,7 @@ proxy-server ${proxy} -name outbound
 		config += 'server-https ' + server + ' -proxy outbound -group foreign -exclude-default-group\n';
 
 	const toIP = (tag) => '#4:inet#nagi#domain_' + tag + '4,#6:inet#nagi#domain_' + tag + '6';
-	const domestic = ' -nameserver direct -speed-check-mode ping -nftset ' + toIP('direct');
+	const domestic = ' -nameserver direct -speed-check-mode none -nftset ' + toIP('direct');
 	const foreign = ' -nameserver foreign -speed-check-mode none -nftset ' + toIP('proxy');
 	const userDirect = keys(cfg.direct.domains);
 	const userProxy = keys(cfg.proxy.domains);
@@ -158,7 +164,7 @@ proxy-server ${proxy} -name outbound
 	for (let name in userProxy)
 		config += 'domain-rules /' + name + '/' + (coveredBy(name, userBlock) ? ' -address -' : '') + foreign + '\n';
 	if (!ip(cfg.server))
-		config += 'address /' + cfg.server + '/-\n';
+		config += 'domain-rules /' + cfg.server + '/ -address - -nameserver direct -speed-check-mode none\n';
 	config += 'domain-rules /health.nagi.invalid/ -nameserver default -address - -no-cache\n';
 	fs.writefile(run + '/smartdns.conf', config);
 	return {

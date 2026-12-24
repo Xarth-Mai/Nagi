@@ -196,7 +196,11 @@ return view.extend({
 			else if (s.dns && status === 'error')
 				message = _('Nagi failed to initialize: %s').format(nagi.reason(s.reason));
 			else if (s.dns && status === 'degraded')
-				message = _('Transparent proxy is inactive. Traffic is using the direct connection.');
+				message = s.reason === 'proxy_probe'
+					? _('Proxy node is degraded. Explicit proxy targets still attempt forwarding; unmatched traffic falls back to direct.')
+					: s.reason === 'dns_probe'
+						? _('SmartDNS is recovering. Explicit proxy targets still attempt forwarding; DNS temporarily uses native resolvers.')
+						: _('Transparent proxy is inactive. Traffic is using the direct connection.');
 			else if (s.dns && status === 'stopped')
 				message = _('Nagi service is stopped. Traffic is using the direct connection.');
 			dom.content(notice, message);

@@ -20,6 +20,7 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 	const wan = map(network.wan, (name) => sprintf('%J', name));
 	let script = 'table inet nagi {\n';
 	script += set('wan', 'ifname', wan);
+	script += set('lan_lease', 'ifname', [], 'flags timeout; timeout 30s;');
 	script += set('proxy_lease', 'ifname', [], 'flags timeout; timeout 30s;');
 	script += set('dns_lease', 'inet_service', [], 'flags timeout; timeout 20s;');
 	for (let key in keys(cfg.ports)) {
@@ -34,7 +35,7 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 			continue;
 		const name = 'bypass_' + family;
 		script += set(name, kind, addresses);
-		bypass += `\t\tiifname @proxy_lease ${family} saddr @${name} return\n`;
+		bypass += `\t\tiifname @lan_lease ${family} saddr @${name} return\n`;
 	}
 	if (length(nativeSources))
 		script += set('native_source4', 'ipv4_addr', nativeSources, 'flags interval; auto-merge;');
@@ -51,16 +52,19 @@ function firewall(cfg, network, nativeDns, rulesDir, serverIPs, nativeSources) {
 		script += set('direct' + ver, kind, cidrs('direct'), interval);
 		script += set('proxy' + ver, kind, cidrs('proxy'), interval);
 		script += set('china' + ver, kind, china, interval);
-		for (let name in ['domain_direct', 'domain_proxy'])
-			script += set(name + ver, kind, [], 'flags timeout; timeout 300s; size 32768;');
+		// Keep domain_proxy IPs at least as long as SmartDNS serve-expired-ttl so glitches never leak cached targets direct.
+		script += set('domain_direct' + ver, kind, [], 'flags timeout; timeout 600s; size 32768;');
+		script += set('domain_proxy' + ver, kind, [], 'flags timeout; timeout 3600s; size 32768;');
 	}
 	// A link-local query must stay on its original interface even after DNAT.
 	const scoped = map(nativeDns.scoped, (server) =>
 		`\t\tmeta skuid ${nativeDns.uid} ip6 daddr ${server.address} oifname ${sprintf('%J', server.device)} meta l4proto { tcp, udp } th dport @dns_lease dnat ip6 to [${server.local}]:${dnsPort}\n`);
-	const sourceBypass = length(nativeSources) ? '\t\tiifname @proxy_lease ip saddr @native_source4 return\n' : '';
+	const sourceBypass = length(nativeSources) ? '\t\tiifname @lan_lease ip saddr @native_source4 return\n' : '';
 	const ctDirect = '0x4e470001';
 	const ctProxy = '0x4e470002';
+	const ctBlock = '0x4e470003';
 	const directJump = 'ct mark set ' + ctDirect + ' return';
+	const blockJump = 'ct mark set ' + ctBlock + ' return';
 	// Check protocol and cached ct mark before FIB/set lookups; direct flows return to fw4 for HW flow offloading.
 	script += `chain dns_output {
 		type nat hook output priority -101; policy accept;
@@ -74,12 +78,13 @@ ${join('', scoped)}	}
 	}
 	chain capture {
 		type filter hook prerouting priority -90; policy accept;
-${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status != dnat meta l4proto { tcp, udp } jump eligible_entry
+${bypass}${sourceBypass}		iifname @lan_lease ct direction original ct status != dnat meta l4proto { tcp, udp } jump eligible_entry
 	}
 	chain eligible_entry {
 		meta mark & ${mask} != 0 return
 		ct mark ${ctProxy} goto divert
 		ct mark ${ctDirect} return
+		ct mark ${ctBlock} return
 		fib daddr oifname @wan goto eligible
 	}
 	chain eligible {
@@ -90,9 +95,9 @@ ${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status !
 	`;
 	if (!cfg.ipv6)
 		script += 'meta nfproto ipv6 ' + directJump + '\n';
-	// Everything in this chain is eligible LAN-to-WAN original traffic.
+	// Reject blocked ports in forward so QUIC/TCP fall back immediately instead of stalling on drop timeouts.
 	for (let proto in ['tcp', 'udp'])
-		script += proto + ' dport @' + proto + '_block drop\n';
+		script += proto + ' dport @' + proto + '_block ' + blockJump + '\n';
 	for (let proto in ['tcp', 'udp'])
 		script += proto + ' dport != @' + proto + '_proxy ' + directJump + '\n';
 	for (let entry in [
@@ -103,7 +108,16 @@ ${bypass}${sourceBypass}		iifname @proxy_lease ct direction original ct status !
 		script += 'ip daddr @' + name + '4 ' + action + '\n';
 		script += 'ip6 daddr @' + name + '6 ' + action + '\n';
 	}
-	return script + `goto divert
+	// Explicit proxy targets always divert above; only unmatched non-China traffic falls back when proxy_lease expires.
+	return script + `iifname @proxy_lease goto divert
+		${directJump}
+	}
+	chain block_forward {
+		type filter hook forward priority -10; policy accept;
+		ct mark != ${ctBlock} accept
+		iifname != @lan_lease accept
+		meta l4proto tcp reject with tcp reset
+		reject
 	}
 	chain divert {
 		meta l4proto { tcp, udp } ct mark set ${ctProxy} tproxy to :${proxyPort} meta mark set (meta mark & 0x0000ffff) | ${mark} accept
