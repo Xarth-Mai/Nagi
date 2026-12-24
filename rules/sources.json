@@ -11,7 +11,7 @@
     "release": "sing-box-ruleset",
     "asset": "cn-lite.json",
     "license": "GPL-3.0-only",
-    "sha256": "1942fa16323adfa9c4974ae0f033e89f29a03e013b24458623ce34e2c6f975d7"
+    "sha256": "0da80ceaafafe81718f1e6270e9df34dd9e560bf3db2c7570b1f81a355a5b3b2"
   },
   "private": {
     "repository": "DustinWin/ruleset_geodata",
@@ -39,7 +39,7 @@
     "release": "sing-box-ruleset",
     "asset": "proxy.json",
     "license": "GPL-3.0-only AND LGPL-2.1-only",
-    "sha256": "2ff5c3f57fe2dbf31aaa92009e37eae3ae673994371ff472a0cecf0708bd3834"
+    "sha256": "bd393d3b5660d95a4153ff8d4f2be83484ac9c7d4ed6b9cb16dda61a4873ce6f"
   },
   "hagezi-light": {
     "repository": "hagezi/dns-blocklists",

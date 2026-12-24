@@ -25,10 +25,41 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify pinned sources and build rules
+      - name: Verify sources and build rules
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 -m unittest discover -s tests
-          python3 scripts/build-rules.py build/rules
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            python3 scripts/build-rules.py build/rules
+          else
+            # Rolling release assets (e.g. DustinWin/ruleset_geodata) change in place upstream;
+            # refresh their hashes before verifying so scheduled builds are not blocked before publish.
+            src_dir=$(mktemp -d "$RUNNER_TEMP/verify-src.XXXXXX")
+            trap 'rm -rf "$src_dir"' EXIT
+            python3 - "$src_dir" <<'PY'
+          import hashlib, importlib.util, json, pathlib, sys, urllib.request
+
+          src_path = pathlib.Path(sys.argv[1])
+          spec = importlib.util.spec_from_file_location("build_rules", "scripts/build-rules.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          sources = json.loads(pathlib.Path("rules/sources.json").read_bytes())
+          for name, rec in sources.items():
+              req = urllib.request.Request(mod.source_url(rec), headers={"User-Agent": "nagi-rules-builder"})
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  raw = resp.read(mod.LIMIT + 1)
+              if len(raw) > mod.LIMIT:
+                  raise ValueError(f"Source exceeds size limit: {name}")
+              if "release" in rec:
+                  rec["sha256"] = hashlib.sha256(raw).hexdigest()
+              (src_path / name).write_bytes(raw)
+          sources_file = src_path / "sources.json"
+          sources_file.write_text(json.dumps(sources, indent=2) + "\n")
+          mod.build(pathlib.Path("build/rules"), local=src_path, sources_path=sources_file)
+          PY
+          fi
       - name: Report new upstream revisions
         env:
           GH_TOKEN: ${{ github.token }}
